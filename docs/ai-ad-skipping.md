@@ -8,6 +8,17 @@ Two listeners can download the same episode UUID and hear different ads. Podsnap
 
 Podcast Addict documents using extra duration to adjust the intro, outro or both. A 60-second duration difference alone cannot locate a mid-roll, and swapping two equal-length spots produces no difference at all. Keep Pocket Casts' existing user-configured intro and outro rules. Require evidence from the actual audio before proposing a new interval. [Podcast Addict release notes](https://podcastaddict.com/changelog/2024_12)
 
+## Findings from other players and public implementations
+
+| Reference | Documented behavior or inspected code | Decision for Pocket Casts |
+| --- | --- | --- |
+| [STFUAI on Google Play](https://play.google.com/store/apps/details?id=app.tw.stfuai_podcasts) | The listing describes playback-time skipping and a list of detected segments with their type and time range. | In the pilot, expose proposed intervals in the episode view. Let listeners jump to the start and hear what was marked, including after an automatic skip. |
+| [Voy on Google Play](https://play.google.com/store/apps/details?id=com.voyagersoftware.voy) | The listing groups sponsor reads, other-show promos and station IDs under its skipping feature. | Give promos and station IDs separate labels in the evaluation set. Counting them as correct sponsor detections would overstate precision for the proposed default. |
+| [Podcast Ad Cutter detector source](https://github.com/otonm/podcast-ad-cutter/blob/ef2ae74baea9ef63dc0feb67d3b2bba22a4f0cfa/components/ad_detector.py) | The detector gives the model numbered transcript segments and episode context. It maps selected indices back to measured times. | Give every ASR segment a stable index within one analysis run. Have the classifier return segment indices and scores. Validate indices before converting them to media offsets. Evaluate the effect of episode title and description on false positives in product reviews. |
+| [MinusPod boundary refinement source](https://github.com/ttlequals0/MinusPod/blob/88aadf7666bd26a7e14b43e5c0d9beb42cc46d4c/src/ad_detector/silence_boundary_snap.py) | A separate function considers nearby pauses for an already detected edge. Stronger cue-based edges take precedence. | Compare speech boundaries alone with bounded pause refinement on the same labeled breaks. Reject refinements that cross retained speech. Include seamless host reads and ordinary pauses as controls. |
+
+The Play entries describe user-facing behavior. The GitHub links pin the inspected Python implementations. Their Android latency, battery cost and accuracy on Pocket Casts episodes still require measurement.
+
 ## From download to skip map
 
 1. After `DownloadEpisodeWorker` successfully finalizes a file, enqueue unique WorkManager analysis for an opted-in podcast. Enabling the feature also schedules the selected existing download. Give each completed download a local generation ID and invalidate it on replacement or deletion. Capture the ID when opening the playback source. A stream, Cast receiver, or independent Wear player has no matching local generation and gets ordinary playback.
