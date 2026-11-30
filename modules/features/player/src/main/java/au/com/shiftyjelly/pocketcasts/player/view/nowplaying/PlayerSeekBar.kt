@@ -10,6 +10,7 @@ import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
 import au.com.shiftyjelly.pocketcasts.compose.theme
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.player.view.PlayerSeekBar
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import kotlin.time.Duration
 
 @Composable
@@ -24,6 +25,7 @@ internal fun PlayerSeekBar(
     playerColors: PlayerColors,
     onSeekToPosition: (Duration, onSeekComplete: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    adIntervals: List<AdSkipInterval> = emptyList(),
 ) {
     val theme = MaterialTheme.theme.type
 
@@ -48,6 +50,7 @@ internal fun PlayerSeekBar(
                 setAdjustDuration(adjustPlaybackDuration)
                 setPlaybackSpeed(playbackSpeed)
                 setChapters(chapters)
+                setAdIntervals(adIntervals)
                 this.isBuffering = isBuffering
                 bufferedUpToInSecs = bufferedUpTo.inWholeSeconds.toInt()
                 setCurrentTime(playbackPosition)

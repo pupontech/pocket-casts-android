@@ -113,6 +113,30 @@ private fun AdSkipStatusBanner(
 ) {
     when (status) {
         AdSkipUiStatus.Hidden -> Unit
+
+        is AdSkipUiStatus.AutoSkippedChapter -> {
+            val label = if (status.chapterTitle.isNotBlank()) {
+                stringResource(LR.string.ad_skip_auto_skipped_chapter_undo, status.chapterTitle)
+            } else {
+                stringResource(LR.string.ad_skip_auto_skipped_chapter_undo_generic)
+            }
+            TextButton(
+                onClick = onUndoClick,
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    backgroundColor = playerColors.contrast06.copy(alpha = 0.35f),
+                    contentColor = playerColors.contrast01,
+                ),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                TextH40(
+                    text = label,
+                    color = playerColors.contrast01,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+        }
+
         is AdSkipUiStatus.AutoSkipped -> {
             val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
             TextButton(
@@ -131,6 +155,7 @@ private fun AdSkipStatusBanner(
                 )
             }
         }
+
         is AdSkipUiStatus.AdDetected -> {
             val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
             TextButton(
@@ -149,18 +174,21 @@ private fun AdSkipStatusBanner(
                 )
             }
         }
+
         is AdSkipUiStatus.DownloadingModel -> {
             AdSkipStatusLabel(
                 text = stringResource(LR.string.ad_skip_downloading_model, status.progressPercent),
                 playerColors = playerColors,
             )
         }
+
         AdSkipUiStatus.ExtractingModel -> {
             AdSkipStatusLabel(
                 text = stringResource(LR.string.ad_skip_extracting_model),
                 playerColors = playerColors,
             )
         }
+
         is AdSkipUiStatus.Scanning -> {
             val text = if (status.detectedSoFar > 0) {
                 stringResource(LR.string.ad_skip_scanning_progress_found, status.progressPercent, status.detectedSoFar)
@@ -172,6 +200,7 @@ private fun AdSkipStatusBanner(
                 playerColors = playerColors,
             )
         }
+
         is AdSkipUiStatus.SkippingSponsorChapters -> {
             val text = if (status.count == 1) {
                 stringResource(LR.string.ad_skip_sponsor_chapters_one)
@@ -180,24 +209,30 @@ private fun AdSkipStatusBanner(
             }
             AdSkipStatusLabel(text = text, playerColors = playerColors)
         }
+
         is AdSkipUiStatus.Ready -> {
             val nextAdStartMs = status.nextAdStartMs
             val text = when {
                 status.adCount == 0 -> stringResource(LR.string.ad_skip_ready_none)
+
                 status.adCount == 1 && nextAdStartMs != null -> stringResource(
                     LR.string.ad_skip_ready_next_one,
                     formatAdTime(nextAdStartMs),
                 )
+
                 status.adCount == 1 -> stringResource(LR.string.ad_skip_ready_count_one)
+
                 nextAdStartMs != null -> stringResource(
                     LR.string.ad_skip_ready_next,
                     status.adCount,
                     formatAdTime(nextAdStartMs),
                 )
+
                 else -> stringResource(LR.string.ad_skip_ready_count, status.adCount)
             }
             AdSkipStatusLabel(text = text, playerColors = playerColors)
         }
+
         is AdSkipUiStatus.Failed -> {
             AdSkipStatusLabel(
                 text = stringResource(LR.string.ad_skip_failed, status.message),
