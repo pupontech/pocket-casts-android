@@ -21,6 +21,7 @@ sealed interface AdSkipUiStatus {
     data object ExtractingModel : AdSkipUiStatus
     data class Scanning(val progressPercent: Int) : AdSkipUiStatus
     data class AdDetected(val interval: AdSkipInterval) : AdSkipUiStatus
+    data class SkippingSponsorChapters(val count: Int) : AdSkipUiStatus
     data class Ready(val adCount: Int, val nextAdStartMs: Long?) : AdSkipUiStatus
     data class Failed(val message: String) : AdSkipUiStatus
 }

@@ -147,6 +147,14 @@ private fun AdSkipStatusBanner(
                 playerColors = playerColors,
             )
         }
+        is AdSkipUiStatus.SkippingSponsorChapters -> {
+            val text = if (status.count == 1) {
+                stringResource(LR.string.ad_skip_sponsor_chapters_one)
+            } else {
+                stringResource(LR.string.ad_skip_sponsor_chapters_many, status.count)
+            }
+            AdSkipStatusLabel(text = text, playerColors = playerColors)
+        }
         is AdSkipUiStatus.Ready -> {
             val nextAdStartMs = status.nextAdStartMs
             val text = when {

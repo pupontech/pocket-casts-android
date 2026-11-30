@@ -47,6 +47,7 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipAnalysis
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.SponsorChapterDetector
 import au.com.shiftyjelly.pocketcasts.repositories.bookmark.BookmarkManager
 import au.com.shiftyjelly.pocketcasts.repositories.chromecast.CastManager
 import au.com.shiftyjelly.pocketcasts.repositories.di.NotificationPermissionChecker
@@ -266,11 +267,21 @@ open class PlaybackManager @Inject constructor(
     private var adSkipAnalysisJob: Job? = null
     private val adSkipGeneration = AtomicLong(0)
     private val adSkipState = MutableStateFlow<AdSkipState?>(null)
+    private val sponsorChapterCount = MutableStateFlow(0)
+    @Volatile
+    private var latestRawChapters: Chapters = Chapters()
     val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
         .map { it?.suggestion }
         .stateIn(applicationScope, SharingStarted.Eagerly, null)
-    val adSkipStatus: StateFlow<AdSkipUiStatus> = combine(adSkipState, adSkipAnalysis.modelState) { state, modelState ->
+    val adSkipStatus: StateFlow<AdSkipUiStatus> = combine(
+        adSkipState,
+        adSkipAnalysis.modelState,
+        sponsorChapterCount,
+    ) { state, modelState, sponsorChapters ->
         when {
+            sponsorChapters > 0 && FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) -> {
+                AdSkipUiStatus.SkippingSponsorChapters(sponsorChapters)
+            }
             state == null -> AdSkipUiStatus.Hidden
             state.phase is AdSkipPhase.Scanning -> when (modelState) {
                 is EnglishAdSpeechModel.State.Downloading -> AdSkipUiStatus.DownloadingModel(modelState.progressPercent)
@@ -2057,6 +2068,8 @@ open class PlaybackManager @Inject constructor(
     private var observeChaptersJob: Job? = null
 
     private fun onEpisodeChanged(episodeUuid: String) {
+        latestRawChapters = Chapters()
+        sponsorChapterCount.value = 0
         observeChaptersJob?.cancel()
         observeChaptersJob = chapterManager.observerChaptersForEpisode(episodeUuid)
             .onEach { onChaptersAvailable(it) }
@@ -2067,15 +2080,27 @@ open class PlaybackManager @Inject constructor(
     private var observeChaptersSkipping: Job? = null
 
     private fun onChaptersAvailable(chapters: Chapters) {
+        latestRawChapters = chapters
+        val (effectiveChapters, sponsorCount) = if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
+            SponsorChapterDetector.deselectSponsorChapters(chapters)
+        } else {
+            chapters to 0
+        }
+        sponsorChapterCount.value = sponsorCount
+        if (sponsorCount > 0) {
+            Timber.i("SponsorChapterDetector: skipping %d sponsor chapter(s) via chapters", sponsorCount)
+            clearAdSkipAnalysis()
+        }
         playbackStateRelay.blockingFirst().let { playbackState ->
-            playbackStateRelay.accept(playbackState.copy(chapters = chapters))
+            playbackStateRelay.accept(playbackState.copy(chapters = effectiveChapters))
         }
         observeChaptersSkipping?.cancel()
         observeChaptersSkipping = playbackStateRelay.asFlow()
             .map { it.positionMs.milliseconds }
+            .distinctUntilChanged()
             .onEach { position ->
-                val currentChapter = chapters.firstOrNull { position in it }
-                if (currentChapter?.selected == false) {
+                val currentChapter = effectiveChapters.firstOrNull { position in it }
+                if (currentChapter?.selected == false && pendingChapterSeek == null) {
                     skipToNextSelectedOrLastChapter()
                 }
             }
@@ -2501,8 +2526,9 @@ open class PlaybackManager @Inject constructor(
 
     fun refreshAdSkipAnalysis() {
         launch {
+            onChaptersAvailable(latestRawChapters)
             val episode = getCurrentEpisode()
-            if (episode == null) {
+            if (episode == null || sponsorChapterCount.value > 0) {
                 clearAdSkipAnalysis()
             } else {
                 prepareAdSkipAnalysis(episode, castManager.isConnected())
@@ -2514,6 +2540,8 @@ open class PlaybackManager @Inject constructor(
     private fun prepareAdSkipAnalysis(episode: BaseEpisode, isCastConnected: Boolean) {
         val path = episode.downloadedFilePath
         if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) ||
+            sponsorChapterCount.value > 0 ||
+            SponsorChapterDetector.deselectSponsorChapters(latestRawChapters).second > 0 ||
             Util.getAppPlatform(application) != AppPlatform.Phone ||
             isCastConnected || !episode.isDownloaded || !episode.isAudio || path.isNullOrBlank()
         ) {
