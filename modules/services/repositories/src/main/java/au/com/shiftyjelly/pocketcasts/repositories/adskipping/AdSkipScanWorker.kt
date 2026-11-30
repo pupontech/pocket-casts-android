@@ -16,6 +16,7 @@ import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import timber.log.Timber
 
@@ -27,12 +28,18 @@ class AdSkipScanWorker @AssistedInject constructor(
     private val adSkipAnalysis: AdSkipAnalysis,
     private val model: EnglishAdSpeechModel,
     private val chapterManager: ChapterManager,
+    private val adSkipPreferences: AdSkipPreferences,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         val episodeUuid = inputData.getString(EPISODE_UUID_KEY) ?: return Result.success()
+        val podcastUuid = inputData.getString(PODCAST_UUID_KEY)
         val filePath = inputData.getString(FILE_PATH_KEY) ?: return Result.success()
         if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) return Result.success()
+        if (!podcastUuid.isNullOrBlank() && adSkipPreferences.getPodcastMode(podcastUuid) == PodcastAdSkipMode.OFF) {
+            Timber.i("AdSkipScanWorker: skipping Vosk scan for %s (podcast override OFF)", episodeUuid)
+            return Result.success()
+        }
         if (model.state.value !is EnglishAdSpeechModel.State.Installed) return Result.success()
 
         val file = File(filePath)
@@ -47,6 +54,8 @@ class AdSkipScanWorker @AssistedInject constructor(
                 adSkipAnalysis.backgroundScan(file)
                 Result.success()
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             Timber.w(error, "AdSkipScanWorker: scan failed for %s", episodeUuid)
             Result.success()
@@ -56,15 +65,22 @@ class AdSkipScanWorker @AssistedInject constructor(
     companion object {
         const val WORKER_TAG = "ad-skip-scan"
         private const val EPISODE_UUID_KEY = "episode_uuid"
+        private const val PODCAST_UUID_KEY = "podcast_uuid"
         private const val FILE_PATH_KEY = "file_path"
 
-        fun enqueue(context: Context, episodeUuid: String, filePath: String): Operation? {
+        fun enqueue(
+            context: Context,
+            episodeUuid: String,
+            filePath: String,
+            podcastUuid: String? = null,
+        ): Operation? {
             if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) return null
             val request = OneTimeWorkRequestBuilder<AdSkipScanWorker>()
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .setInputData(
                     Data.Builder()
                         .putString(EPISODE_UUID_KEY, episodeUuid)
+                        .putString(PODCAST_UUID_KEY, podcastUuid)
                         .putString(FILE_PATH_KEY, filePath)
                         .build(),
                 )

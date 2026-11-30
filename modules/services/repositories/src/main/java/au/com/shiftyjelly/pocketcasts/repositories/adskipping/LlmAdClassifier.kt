@@ -5,7 +5,9 @@ import com.squareup.moshi.JsonWriter
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -139,6 +141,7 @@ class LlmAdClassifier @Inject constructor(
         return withContext(Dispatchers.IO) {
             val collected = mutableListOf<AdSkipInterval>()
             for (chunk in chunkUtterances(utterances)) {
+                coroutineContext.ensureActive()
                 val local = chunk.mapIndexed { index, utterance -> utterance.copy(index = index) }
                 val responseBody = execute(config, buildPrompt(local)) ?: return@withContext null
                 if (extractMessageContent(responseBody) == null) return@withContext null

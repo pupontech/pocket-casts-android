@@ -40,6 +40,8 @@ class AdSkipAnalysis @Inject constructor(
     private val showNotesManager: Lazy<ShowNotesManager>,
     private val transcriptManager: Lazy<TranscriptManager>,
     private val fingerprintTimingManager: Lazy<FingerprintTimingManager>,
+    private val llmAdClassifier: LlmAdClassifier,
+    private val adSkipPreferences: AdSkipPreferences,
 ) {
     private val registry = ConcurrentHashMap<String, ActiveScan>()
     private val backgroundMutex = Mutex()
@@ -132,12 +134,21 @@ class AdSkipAnalysis @Inject constructor(
             }
         }
         if (segments.isEmpty()) return emptyList()
+        val llmResult = llmAdClassifier.classify(segments)
+        if (llmResult != null) {
+            Timber.i(
+                "AdSkipAnalysis: LLM transcript pre-pass for %s -> %d interval(s)",
+                episodeUuid,
+                llmResult.size,
+            )
+            return llmResult
+        }
         return AdDetector.detect(segments)
     }
 
     /** Enqueues the post-download scan through WorkManager so it runs under battery/background constraints. */
-    fun enqueueBackgroundScan(episodeUuid: String, file: File) {
-        AdSkipScanWorker.enqueue(context, episodeUuid, file.path)
+    fun enqueueBackgroundScan(episodeUuid: String, file: File, podcastUuid: String? = null) {
+        AdSkipScanWorker.enqueue(context, episodeUuid, file.path, podcastUuid)
     }
 
     /**
@@ -151,8 +162,8 @@ class AdSkipAnalysis @Inject constructor(
         startHintMs: Long = 0L,
     ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
         cleanupLegacyCachesOnce()
-        val fingerprint = fastAdSkipFingerprint(file)
-        val cacheEntry = cacheFileFor(fingerprint)
+        val cacheKey = cacheKeyFor(fastAdSkipFingerprint(file))
+        val cacheEntry = cacheFileFor(cacheKey)
         val cached = AdSkipCache.read(cacheEntry)
         if (cached != null) {
             touchCacheEntry(cacheEntry)
@@ -162,7 +173,7 @@ class AdSkipAnalysis @Inject constructor(
 
         foregroundActive.update { it + 1 }
         try {
-            scanInternal(file, fingerprint, startHintMs, onProgress, onPartialIntervals)
+            scanInternal(file, cacheKey, startHintMs, onProgress, onPartialIntervals)
         } finally {
             foregroundActive.update { it - 1 }
         }
@@ -172,33 +183,33 @@ class AdSkipAnalysis @Inject constructor(
     suspend fun backgroundScan(file: File): List<AdSkipInterval> = withContext(Dispatchers.IO) {
         cleanupLegacyCachesOnce()
         if (!file.isFile || !file.canRead()) return@withContext emptyList()
-        val fingerprint = fastAdSkipFingerprint(file)
-        if (AdSkipCache.read(cacheFileFor(fingerprint)) != null) return@withContext emptyList()
-        if (registry[fingerprint]?.result?.isActive == true) return@withContext emptyList()
+        val cacheKey = cacheKeyFor(fastAdSkipFingerprint(file))
+        if (AdSkipCache.read(cacheFileFor(cacheKey)) != null) return@withContext emptyList()
+        if (registry[cacheKey]?.result?.isActive == true) return@withContext emptyList()
 
         backgroundMutex.withLock {
             foregroundActive.first { it == 0 }
-            scanInternal(file, fingerprint, startHintMs = 0L, onProgress = {}, onPartialIntervals = {})
+            scanInternal(file, cacheKey, startHintMs = 0L, onProgress = {}, onPartialIntervals = {})
         }
     }
 
     private suspend fun scanInternal(
         file: File,
-        fingerprint: String,
+        cacheKey: String,
         startHintMs: Long,
         onProgress: (Int) -> Unit,
         onPartialIntervals: (List<AdSkipInterval>) -> Unit,
     ): List<AdSkipInterval> {
-        val existing = registry[fingerprint]
+        val existing = registry[cacheKey]
         if (existing != null && existing.result.isActive) {
             return attachTo(existing, onProgress, onPartialIntervals)
         }
 
         val progress = MutableStateFlow(0)
-        val partials = MutableSharedFlow<List<AdSkipInterval>>(extraBufferCapacity = 64)
+        val partials = MutableSharedFlow<List<AdSkipInterval>>(replay = 1, extraBufferCapacity = 64)
         val result = CompletableDeferred<List<AdSkipInterval>>()
         val scan = ActiveScan(progress, partials, result)
-        val previous = registry.putIfAbsent(fingerprint, scan)
+        val previous = registry.putIfAbsent(cacheKey, scan)
         if (previous != null && previous.result.isActive) {
             return attachTo(previous, onProgress, onPartialIntervals)
         }
@@ -207,7 +218,7 @@ class AdSkipAnalysis @Inject constructor(
             onProgress(0)
             val intervals = performScan(
                 file = file,
-                fingerprint = fingerprint,
+                cacheKey = cacheKey,
                 startHintMs = startHintMs,
                 progress = progress,
                 partials = partials,
@@ -223,27 +234,36 @@ class AdSkipAnalysis @Inject constructor(
             result.completeExceptionally(error)
             throw error
         } finally {
-            registry.remove(fingerprint, scan)
+            registry.remove(cacheKey, scan)
         }
     }
 
     private suspend fun performScan(
         file: File,
-        fingerprint: String,
+        cacheKey: String,
         startHintMs: Long,
         progress: MutableStateFlow<Int>,
         partials: MutableSharedFlow<List<AdSkipInterval>>,
         onProgress: (Int) -> Unit,
         onPartialIntervals: (List<AdSkipInterval>) -> Unit,
     ): List<AdSkipInterval> {
+        val partialLock = Any()
+        var accumulatedPartials = emptyList<AdSkipInterval>()
+
         fun reportProgress(value: Int) {
             progress.value = value
             onProgress(value)
         }
 
-        fun reportPartials(value: List<AdSkipInterval>) {
-            partials.tryEmit(value)
-            onPartialIntervals(value)
+        fun reportPartials(newlyDetected: List<AdSkipInterval>) {
+            val cumulative = synchronized(partialLock) {
+                val merged = mergeAdSkipIntervals(accumulatedPartials + newlyDetected)
+                if (merged == accumulatedPartials) return
+                accumulatedPartials = merged
+                merged
+            }
+            partials.tryEmit(cumulative)
+            onPartialIntervals(cumulative)
         }
 
         val modelDir = model.directory()
@@ -252,22 +272,32 @@ class AdSkipAnalysis @Inject constructor(
             modelDir = modelDir,
             startHintMs = startHintMs,
             onProgress = { reportProgress(it) },
-            onPartialSegments = { segments, _ ->
-                val detected = AdDetector.detect(segments)
+            onPartialSegments = { segments, silenceRangesMs ->
+                val detected = AdDetector.detect(segments, silenceRangesMs)
                 if (detected.isNotEmpty()) reportPartials(detected)
             },
         )
-        val detected = AdDetector.detect(transcript.segments)
+        val llmDetected = llmAdClassifier.classify(transcript.segments)
+        val detected = llmDetected ?: AdDetector.detect(transcript.segments, transcript.silenceRangesMs)
         Timber.i(
-            "AdSkipAnalysis: transcribed %s (%d words) -> %d interval(s): %s",
+            "AdSkipAnalysis: transcribed %s (%d words, %d silences, source=%s) -> %d interval(s): %s",
             file.name,
             transcript.segments.size,
+            transcript.silenceRangesMs.size,
+            if (llmDetected != null) "llm" else "local",
             detected.size,
             detected.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
         )
-        AdSkipCache.write(cacheFileFor(fingerprint), detected)
+        AdSkipCache.write(cacheFileFor(cacheKey), detected)
         AdSkipCache.prune(cacheDirectory(), MAX_CACHE_ENTRIES)
         return detected
+    }
+
+    private fun cacheKeyFor(fingerprint: String): String {
+        val llm = adSkipPreferences.getLlmConfig()
+        if (!llm.isConfigured) return fingerprint
+        val modelHash = llm.resolvedModel.hashCode().toUInt().toString(16)
+        return "$fingerprint-llm-${llm.provider.name.lowercase()}-$modelHash"
     }
 
     private suspend fun attachTo(

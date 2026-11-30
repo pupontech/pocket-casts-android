@@ -9,6 +9,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Per-podcast ad-skip behavior applied when the episode-level setting inherits from the podcast. */
 enum class PodcastAdSkipMode {
@@ -110,7 +111,7 @@ class AdSkipPreferences(
     }
 
     private fun bumpChanges() {
-        _changes.value += 1L
+        _changes.update { it + 1L }
     }
 
     private fun podcastModeKey(podcastUuid: String): String = "$PODCAST_MODE_KEY_PREFIX$podcastUuid"

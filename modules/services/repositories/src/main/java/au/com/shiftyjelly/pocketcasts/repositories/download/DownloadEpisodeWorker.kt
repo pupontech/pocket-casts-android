@@ -161,7 +161,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
             is DownloadResult.Success -> {
                 resolvedEpisode?.let { episodeDurationFixer.fixMissingDuration(it, result.file) }
                 if (resolvedEpisode?.isAudio != false) {
-                    AdSkipScanWorker.enqueue(context, args.episodeUuid, result.file.path)
+                    AdSkipScanWorker.enqueue(context, args.episodeUuid, result.file.path, args.podcastUuid)
                 }
                 val data = Data.Builder()
                     .putString(DOWNLOAD_FILE_PATH_KEY, result.file.path)

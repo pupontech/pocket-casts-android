@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +44,7 @@ object DownloadedAudioTranscriber {
     private const val MIN_CHUNKED_DURATION_US = 5 * 60 * 1_000_000L
     private const val CHUNK_DURATION_US = 10 * 60 * 1_000_000L
     private const val CHUNK_OVERLAP_US = 15 * 1_000_000L
+    private const val CHUNK_PROGRESS_STEP_US = 10 * 1_000_000L
     private const val MAX_CONCURRENT_CHUNKS = 3
     private const val IDLE_UNLOAD_TIMEOUT_MS = 60_000L
 
@@ -129,7 +130,9 @@ object DownloadedAudioTranscriber {
         onTranscribeStarted()
         try {
             val model = obtainModel(modelDir)
-            transcribeSingleStream(source, model, onProgress, onPartialSegments)
+            transcribeSingleStream(source, model, onProgress) { segments, _ ->
+                onPartialSegments(segments)
+            }.segments
         } finally {
             onTranscribeFinished()
         }
@@ -154,12 +157,9 @@ object DownloadedAudioTranscriber {
         try {
             val model = obtainModel(modelDir)
             if (durationUs < MIN_CHUNKED_DURATION_US) {
-                val segments = file.inputStream().use { input ->
-                    transcribeSingleStream(input.fd, model, onProgress) { partial ->
-                        onPartialSegments(partial, emptyList())
-                    }
+                return@withContext file.inputStream().use { input ->
+                    transcribeSingleStream(input.fd, model, onProgress, onPartialSegments)
                 }
-                return@withContext TranscriptionResult(segments, emptyList())
             }
             return@withContext transcribeChunked(
                 file = file,
@@ -178,17 +178,21 @@ object DownloadedAudioTranscriber {
         source: FileDescriptor,
         model: Model,
         onProgress: (Int) -> Unit,
-        onPartialSegments: (List<AdSpeechSegment>) -> Unit,
-    ): List<AdSpeechSegment> {
+        onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
+    ): TranscriptionResult {
         val output = mutableListOf<AdSpeechSegment>()
+        val silenceRanges = mutableListOf<LongRange>()
         Recognizer(model, TARGET_SAMPLE_RATE.toFloat()).use { recognizer ->
             recognizer.setWords(true)
-            decode(source, recognizer, output, onProgress, onPartialSegments)
+            decode(source, recognizer, output, silenceRanges, onProgress, onPartialSegments)
         }
         onProgress(100)
-        return output
-            .filter { it.endMs > it.startMs && it.text.isNotBlank() }
-            .sortedBy { it.startMs }
+        return TranscriptionResult(
+            segments = output
+                .filter { it.endMs > it.startMs && it.text.isNotBlank() }
+                .sortedBy { it.startMs },
+            silenceRangesMs = silenceRanges.sortedBy { it.first },
+        )
     }
 
     private suspend fun transcribeChunked(
@@ -206,32 +210,48 @@ object DownloadedAudioTranscriber {
         val segmentsByChunk = ConcurrentHashMap<Int, List<AdSpeechSegment>>()
         val silenceByChunk = ConcurrentHashMap<Int, List<LongRange>>()
         val completed = ConcurrentHashMap.newKeySet<Int>()
-        val completedPrimaryUs = AtomicLong(0)
+        val chunkProgressUs = AtomicLongArray(chunks.size)
+        val lastReportedPercent = AtomicInteger(-1)
+
+        fun reportChunkProgress(chunkIndex: Int, decodedPrimaryUs: Long) {
+            chunkProgressUs.set(chunkIndex, decodedPrimaryUs)
+            var totalUs = 0L
+            for (i in 0 until chunks.size) totalUs += chunkProgressUs.get(i)
+            val percent = ((totalUs * 100L) / durationUs).toInt().coerceIn(0, 99)
+            val prev = lastReportedPercent.get()
+            if (percent > prev && lastReportedPercent.compareAndSet(prev, percent)) {
+                onProgress(percent)
+            }
+        }
 
         suspend fun emitPartial(chunk: ChunkSpec) {
             emitLock.withLock {
-                val windowStartMs = chunk.primaryEndMs - PARTIAL_LOOKBACK_MS
+                val windowStartMs = (chunk.primaryStartUs / 1000L - PARTIAL_LOOKBACK_MS).coerceAtLeast(0L)
+                val windowEndMs = chunk.primaryEndMs + PARTIAL_LOOKBACK_MS
                 val partialSegments = chunks
                     .asSequence()
-                    .filter { it.index in completed && it.primaryEndMs > windowStartMs }
+                    .filter { it.index in completed && it.primaryEndMs > windowStartMs && it.primaryStartUs / 1000L < windowEndMs }
                     .flatMap { segmentsByChunk[it.index].orEmpty().asSequence() }
-                    .filter { it.startMs >= windowStartMs }
+                    .filter { it.startMs in windowStartMs..windowEndMs }
                     .sortedBy { it.startMs }
                     .toList()
                 val partialSilence = chunks
                     .asSequence()
-                    .filter { it.index in completed && it.primaryEndMs > windowStartMs }
+                    .filter { it.index in completed && it.primaryEndMs > windowStartMs && it.primaryStartUs / 1000L < windowEndMs }
                     .flatMap { silenceByChunk[it.index].orEmpty().asSequence() }
-                    .filter { it.last >= windowStartMs }
+                    .filter { it.last >= windowStartMs && it.first <= windowEndMs }
                     .sortedBy { it.first }
                     .toList()
-                onPartialSegments(partialSegments, partialSilence)
+                if (partialSegments.isNotEmpty()) {
+                    onPartialSegments(partialSegments, partialSilence)
+                }
             }
         }
 
         order.map { index ->
             async(Dispatchers.IO) {
                 val chunk = chunks[index]
+                val isLastChunk = index == chunks.lastIndex
                 semaphore.withPermit {
                     val result = decodeChunk(
                         file = file,
@@ -240,13 +260,14 @@ object DownloadedAudioTranscriber {
                         decodeEndUs = chunk.decodeEndUs,
                         primaryStartUs = chunk.primaryStartUs,
                         primaryEndUs = chunk.primaryEndUs,
+                        isLastChunk = isLastChunk,
+                        onDecodedPrimaryUs = { decodedUs -> reportChunkProgress(index, decodedUs) },
                     )
                     segmentsByChunk[index] = result.segments
                     silenceByChunk[index] = result.silenceRangesMs
                     completed += index
-                    val doneUs = completedPrimaryUs.addAndGet(chunk.primaryEndUs - chunk.primaryStartUs)
+                    reportChunkProgress(index, chunk.primaryEndUs - chunk.primaryStartUs)
                     emitPartial(chunk)
-                    onProgress(((doneUs * 100L) / durationUs).toInt().coerceIn(0, 99))
                 }
             }
         }.awaitAll()
@@ -291,6 +312,8 @@ object DownloadedAudioTranscriber {
         decodeEndUs: Long,
         primaryStartUs: Long,
         primaryEndUs: Long,
+        isLastChunk: Boolean,
+        onDecodedPrimaryUs: (Long) -> Unit,
     ): ChunkResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -309,7 +332,8 @@ object DownloadedAudioTranscriber {
             codec.start()
             extractor.seekTo(decodeStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 
-            val keepRangeMs = (primaryStartUs / 1000L)..(primaryEndUs / 1000L - 1)
+            val primaryLengthUs = (primaryEndUs - primaryStartUs).coerceAtLeast(0L)
+            val keepRangeMs = (primaryStartUs / 1000L)..(if (isLastChunk) Long.MAX_VALUE else (primaryEndUs / 1000L - 1))
             Recognizer(model, TARGET_SAMPLE_RATE.toFloat()).use { recognizer ->
                 recognizer.setWords(true)
                 val info = MediaCodec.BufferInfo()
@@ -319,6 +343,7 @@ object DownloadedAudioTranscriber {
                 var decodedChannels = inputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
                 var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
                 var firstOutputTimeUs: Long? = null
+                var lastProgressReportedUs = 0L
                 val resampler = MonoPcmResampler(decodedChannels, decodedSampleRate, pcmEncoding)
                 var silenceDetector: SilenceDetector? = null
 
@@ -336,6 +361,11 @@ object DownloadedAudioTranscriber {
                                 inputEnded = true
                             } else {
                                 codec.queueInputBuffer(inputIndex, 0, sampleSize, sampleTimeUs, 0)
+                                val decodedUs = (sampleTimeUs - primaryStartUs).coerceIn(0L, primaryLengthUs)
+                                if (decodedUs - lastProgressReportedUs >= CHUNK_PROGRESS_STEP_US) {
+                                    lastProgressReportedUs = decodedUs
+                                    onDecodedPrimaryUs(decodedUs)
+                                }
                                 extractor.advance()
                             }
                         }
@@ -389,8 +419,9 @@ object DownloadedAudioTranscriber {
         source: FileDescriptor,
         recognizer: Recognizer,
         output: MutableList<AdSpeechSegment>,
+        silenceOutput: MutableList<LongRange>,
         onProgress: (Int) -> Unit,
-        onPartialSegments: (List<AdSpeechSegment>) -> Unit,
+        onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -421,6 +452,7 @@ object DownloadedAudioTranscriber {
             var decodedChannels = inputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
             var firstOutputTimeUs: Long? = null
+            var silenceDetector: SilenceDetector? = null
             val resampler = MonoPcmResampler(decodedChannels, decodedSampleRate, pcmEncoding)
 
             while (!outputEnded) {
@@ -465,10 +497,14 @@ object DownloadedAudioTranscriber {
                         }
                         val buffer = codec.getOutputBuffer(outputIndex)
                         if (buffer != null && info.size > 0) {
-                            if (firstOutputTimeUs == null) firstOutputTimeUs = info.presentationTimeUs
+                            if (firstOutputTimeUs == null) {
+                                firstOutputTimeUs = info.presentationTimeUs
+                                silenceDetector = SilenceDetector(firstOutputTimeUs / 1000L)
+                            }
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             val pcm16 = resampler.consume(buffer.slice())
+                            silenceDetector?.accept(pcm16)
                             if (pcm16.isNotEmpty() && recognizer.acceptWaveForm(pcm16, pcm16.size)) {
                                 appendWords(recognizer.result, output, firstOutputTimeUs / 1000L)
                             }
@@ -476,7 +512,10 @@ object DownloadedAudioTranscriber {
                                 nextPartialEmitUs = info.presentationTimeUs + PARTIAL_EMIT_INTERVAL_US
                                 lastEmittedWordCount = output.size
                                 val windowStartMs = info.presentationTimeUs / 1000L - PARTIAL_LOOKBACK_MS
-                                onPartialSegments(output.filter { it.startMs >= windowStartMs })
+                                onPartialSegments(
+                                    output.filter { it.startMs >= windowStartMs },
+                                    silenceDetector?.snapshot(windowStartMs).orEmpty(),
+                                )
                             }
                         }
                         outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -485,6 +524,7 @@ object DownloadedAudioTranscriber {
                 }
             }
             appendWords(recognizer.finalResult, output, (firstOutputTimeUs ?: 0L) / 1000L)
+            silenceOutput += silenceDetector?.finish().orEmpty()
         } finally {
             runCatching { codec?.stop() }
             codec?.release()
@@ -632,6 +672,8 @@ internal class SilenceDetector(private val timelineOffsetMs: Long) {
             if (count == WINDOW_SAMPLES) flushWindow()
         }
     }
+
+    fun snapshot(minEndMs: Long): List<LongRange> = ranges.filter { it.last >= minEndMs }
 
     fun finish(): List<LongRange> {
         closeSilentRun(windowIndex)
