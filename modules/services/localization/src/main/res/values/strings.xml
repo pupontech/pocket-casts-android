@@ -3095,4 +3095,5 @@
     <string name="device_approve_expired_message">Please go back to your device to generate a new one.</string>
     <string name="device_approve_error_title">Device approval failed</string>
     <string name="device_approve_error_message">Please try again later.</string>
+    <string name="skip_detected_ad">Skip detected ad</string>
 </resources>

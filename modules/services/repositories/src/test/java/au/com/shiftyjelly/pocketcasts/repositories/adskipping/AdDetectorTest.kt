@@ -1,0 +1,105 @@
+package au.com.shiftyjelly.pocketcasts.repositories.adskipping
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AdDetectorTest {
+    @Test
+    fun `requires both sponsor and call to action and ends at return anchor`() {
+        val segments = listOf(
+            AdSpeechSegment(10_000, 12_000, "This episode is sponsored by Acme."),
+            AdSpeechSegment(12_000, 15_000, "Use the code PODCAST for 20% off."),
+            AdSpeechSegment(15_000, 17_000, "And now, back to the show."),
+        )
+
+        assertEquals(listOf(AdSkipInterval(10_000, 15_000, hasReturnCue = true)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `reports sponsor and call to action without return anchor as uncertain`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 2_000, "A word from our sponsor Acme."),
+            AdSpeechSegment(2_000, 4_000, "Visit acme dot com and sign up at checkout."),
+        )
+
+        assertEquals(listOf(AdSkipInterval(1_000, 4_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `does not classify sponsor mention alone or cta alone`() {
+        val sponsorOnly = listOf(AdSpeechSegment(0, 1_000, "Our sponsor is Acme."))
+        val offerOnly = listOf(AdSpeechSegment(1_000, 2_000, "Use the code FRIENDS."))
+
+        assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(sponsorOnly))
+        assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(offerOnly))
+    }
+
+    @Test
+    fun `ignores invalid timestamps and sorts unordered input`() {
+        val segments = listOf(
+            AdSpeechSegment(7_000, 8_000, "Back to the conversation."),
+            AdSpeechSegment(3_000, 3_000, "This episode is sponsored by Acme."),
+            AdSpeechSegment(1_000, 2_000, "This episode is sponsored by Acme."),
+            AdSpeechSegment(2_000, 4_000, "Use the code ACME."),
+        )
+
+        assertEquals(listOf(AdSkipInterval(1_000, 4_000, hasReturnCue = true)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `does not bridge a call to action beyond three minute candidate window`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 2_000, "Sponsored by Acme."),
+            AdSpeechSegment(182_000, 183_000, "Use the code ACME."),
+        )
+
+        assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `matches transcript delivered as one timestamped word per segment`() {
+        val words = listOf(
+            "This" to 10_000L,
+            "episode" to 10_200L,
+            "is" to 10_450L,
+            "sponsored" to 10_600L,
+            "by" to 10_950L,
+            "Acme." to 11_100L,
+            "Use" to 12_000L,
+            "the" to 12_200L,
+            "code" to 12_350L,
+            "PODCAST" to 12_600L,
+            "for" to 13_000L,
+            "20%" to 13_200L,
+            "off." to 13_500L,
+            "Now," to 14_000L,
+            "back" to 14_250L,
+            "to" to 14_500L,
+            "the" to 14_650L,
+            "show." to 14_850L,
+        ).map { (word, start) -> AdSpeechSegment(start, start + 120, word) }
+
+        assertEquals(listOf(AdSkipInterval(10_000, 14_000, hasReturnCue = true)), AdDetector.detect(words))
+    }
+
+    @Test
+    fun `does not treat a cta after return to show as part of the ad`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 2_000, "Sponsored by Acme."),
+            AdSpeechSegment(2_000, 3_000, "Back to the show."),
+            AdSpeechSegment(3_000, 4_000, "Use the code ACME."),
+        )
+
+        assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `does not join transcript fragments across a long discontinuity`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 2_000, "Sponsored by Acme."),
+            AdSpeechSegment(8_000, 9_000, "Use the code ACME."),
+        )
+
+        assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(segments))
+    }
+}

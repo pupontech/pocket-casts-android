@@ -2,6 +2,14 @@
 
 **Proposed design for Android phone playback.** Analyze a completed download on the device and seek past detected sponsor reads during playback. Keep the original media timeline so chapters, bookmarks, transcripts, resume positions and sync still refer to the same audio. A listener can always return to a skipped passage.
 
+## First implementation on the fork
+
+In a phone `debugProd` build, open **Settings → Beta Features**, enable **Experimental English ad skipping for downloads**, then play a downloaded audio episode. The first eligible episode triggers a 41 MB model download. Playback can continue while the device analyzes the file. Open the full player during a detected break and tap **Skip detected ad** to seek to its end. On the first listen, breaks that have already passed by the time analysis completes will be available on replay.
+
+This pilot uses Vosk for on-device speech recognition and English phrase rules to identify a sponsor announcement, a call to action and a return to the show. Only a listener tap moves playback. The app caches timestamps under the audio file's SHA-256 digest and discards the transcript after analysis. The model download goes to Alpha Cephei. The recognizer receives the episode audio locally. [English speech model](https://alphacephei.com/vosk/models)
+
+The release plan below includes subsequent work on a trained ad classifier, analysis when a download completes, per-show controls and automatic skips. Accuracy, battery cost and device playback are pending measurement.
+
 ## Why the audio copy matters
 
 Two listeners can download the same episode UUID and hear different ads. Podsnap describes checking whether a transcript matches the listener's copy. Its Android listing also describes automatic skips for confident detections and a button for uncertain ones. These are documented product behaviors. The model and thresholds below are design choices for this fork. [Podsnap for iOS](https://apps.apple.com/tr/app/podsnap-podcast-player/id6813247970) · [Podsnap for Android](https://play.google.com/store/apps/details?id=com.maxschwaber.podskip)

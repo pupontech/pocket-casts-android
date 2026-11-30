@@ -43,6 +43,8 @@ import au.com.shiftyjelly.pocketcasts.preferences.model.AutoAddUpNextLimitBehavi
 import au.com.shiftyjelly.pocketcasts.preferences.model.AutoPlaySource
 import au.com.shiftyjelly.pocketcasts.preferences.model.PlayOverNotificationSetting
 import au.com.shiftyjelly.pocketcasts.repositories.R
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipAnalysis
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.bookmark.BookmarkManager
 import au.com.shiftyjelly.pocketcasts.repositories.chromecast.CastManager
 import au.com.shiftyjelly.pocketcasts.repositories.di.NotificationPermissionChecker
@@ -124,6 +126,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -132,6 +135,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -139,6 +144,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.rx2.asFlow
 import kotlinx.coroutines.rx2.asFlowable
@@ -180,6 +186,7 @@ open class PlaybackManager @Inject constructor(
     private val alternateEnclosureManager: AlternateEnclosureManager,
     private val generatedChapterSeeker: Lazy<GeneratedChapterSeeker>,
     private val playbackServiceErrorReporter: PlaybackServiceErrorReporter,
+    private val adSkipAnalysis: AdSkipAnalysis,
 ) : FocusManager.FocusChangeListener,
     AudioNoisyManager.AudioBecomingNoisyListener,
     CoroutineScope {
@@ -252,6 +259,12 @@ open class PlaybackManager @Inject constructor(
     private var lastWarnedPlayedEpisodeUuid: String? = null
     private var lastPlayedEpisodeUuid: String? = null
     private var lastTrackedAutoPlaySource: AutoPlaySource? = null
+    private var adSkipAnalysisJob: Job? = null
+    private val adSkipGeneration = AtomicLong(0)
+    private val adSkipState = MutableStateFlow<AdSkipState?>(null)
+    val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
+        .map { it?.suggestion }
+        .stateIn(applicationScope, SharingStarted.Eagerly, null)
 
     private val lastPrefetchedEpisodeUuid = AtomicReference<String?>(null)
 
@@ -1111,6 +1124,7 @@ open class PlaybackManager @Inject constructor(
 
     suspend fun stop() {
         LogBuffer.i(LogBuffer.TAG_PLAYBACK, "Stopping playback")
+        clearAdSkipAnalysis()
 
         flushPendingContentTypeEvents()
 
@@ -2410,6 +2424,7 @@ open class PlaybackManager @Inject constructor(
 
         player?.setPodcast(podcast)
         player?.setEpisode(episode, videoStreamPreferred)
+        prepareAdSkipAnalysis(episode, castConnected)
 
         val playbackEffects = if (podcast != null && podcast.overrideGlobalEffects) {
             podcast.playbackEffects
@@ -2463,6 +2478,86 @@ open class PlaybackManager @Inject constructor(
         return when (episode) {
             is PodcastEpisode -> podcastManager.findPodcastByUuidBlocking(episode.podcastUuid)
             is UserEpisode -> podcastManager.buildUserEpisodePodcast(episode)
+        }
+    }
+
+    @Synchronized
+    private fun prepareAdSkipAnalysis(episode: BaseEpisode, isCastConnected: Boolean) {
+        val path = episode.downloadedFilePath
+        if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) ||
+            Util.getAppPlatform(application) != AppPlatform.Phone ||
+            isCastConnected || !episode.isDownloaded || !episode.isAudio || path.isNullOrBlank()
+        ) {
+            clearAdSkipAnalysis()
+            return
+        }
+
+        val file = File(path)
+        val resolvedPath = player?.filePath
+        if (!file.isFile || !file.canRead() || resolvedPath != file.absolutePath || player?.isRemote != false) {
+            clearAdSkipAnalysis()
+            return
+        }
+        val currentPlayer = player ?: return
+        val currentState = adSkipState.value
+        if (currentState?.matches(episode.uuid, resolvedPath, currentPlayer, file) == true) return
+
+        adSkipAnalysisJob?.cancel()
+        val generation = adSkipGeneration.incrementAndGet()
+        val pending = AdSkipState(
+            episode.uuid, file.absolutePath, currentPlayer, file.length(), file.lastModified(), generation,
+        )
+        adSkipState.value = pending
+        adSkipAnalysisJob = launch {
+            try {
+                val intervals = adSkipAnalysis.intervals(file).filter { it.hasReturnCue && it.endMs > it.startMs }
+                if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) &&
+                    pending.matches(getCurrentEpisode()?.uuid, player?.filePath, player, file)
+                ) {
+                    adSkipState.compareAndSet(pending, pending.copy(intervals = intervals))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Offline model/native failures must never prevent normal playback.
+                Timber.w(error, "Downloaded ad analysis failed; continuing playback without skips")
+                if (adSkipGeneration.get() == generation) clearAdSkipAnalysis()
+            } catch (error: LinkageError) {
+                Timber.w(error, "Downloaded ad analysis native code unavailable; continuing playback without skips")
+                if (adSkipGeneration.get() == generation) clearAdSkipAnalysis()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun clearAdSkipAnalysis() {
+        if (adSkipAnalysisJob == null && adSkipState.value == null) return
+        adSkipGeneration.incrementAndGet()
+        adSkipAnalysisJob?.cancel()
+        adSkipAnalysisJob = null
+        adSkipState.value = null
+    }
+
+    fun skipSuggestedAd(interval: AdSkipInterval) {
+        launch {
+            val displayedState = adSkipState.value ?: return@launch
+            val episode = getCurrentEpisode() ?: return@launch
+            val player = player ?: return@launch
+            val positionMs = player.getCurrentPositionMs()
+            val path = episode.downloadedFilePath
+            val isCurrentSource = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) &&
+                Util.getAppPlatform(application) == AppPlatform.Phone && !player.isRemote &&
+                episode.uuid == displayedState.episodeUuid && episode.isDownloaded && episode.isAudio &&
+                !path.isNullOrBlank() && File(path).absolutePath == player.filePath &&
+                displayedState.player === player && File(path).length() == displayedState.fileLength &&
+                File(path).lastModified() == displayedState.fileLastModified &&
+                displayedState.filePath == player.filePath && displayedState.intervals.any { it === interval } &&
+                displayedState.suggestion === interval && interval.hasReturnCue &&
+                positionMs.toLong() in interval.startMs until interval.endMs
+            if (isCurrentSource && adSkipState.compareAndSet(displayedState, displayedState.copy(suggestion = null))) {
+                cancelPendingChapterSeek()
+                seekToTimeMsInternal(interval.endMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            }
         }
     }
 
@@ -2757,6 +2852,10 @@ open class PlaybackManager @Inject constructor(
     }
 
     private suspend fun updateCurrentPosition() {
+        val adSkipEnabled = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)
+        if (!adSkipEnabled) {
+            clearAdSkipAnalysis()
+        }
         val episode = getCurrentEpisode() ?: return
         if (episode.uuid != playbackStateRelay.blockingFirst().episodeUuid) {
             Timber.d("Timer fired after onCompletion, ignoring")
@@ -2768,6 +2867,20 @@ open class PlaybackManager @Inject constructor(
         val positionMs = player?.getCurrentPositionMs() ?: -1
         if (positionMs < 0) {
             return
+        }
+
+        val state = adSkipState.value
+        if (state != null) {
+            val path = episode.downloadedFilePath
+            val matches = path != null && state.matches(episode.uuid, player?.filePath, player, File(path))
+            val suggestion = if (adSkipEnabled && matches && !isSleepAfterEpisodeEnabled() && !isSleepAfterChapterEnabled()) {
+                state.intervals.firstOrNull { positionMs.toLong() in it.startMs until it.endMs }
+            } else {
+                null
+            }
+            if (suggestion !== state.suggestion) {
+                adSkipState.compareAndSet(state, state.copy(suggestion = suggestion))
+            }
         }
 
         val durationMs = player?.durationMs()
@@ -3205,6 +3318,21 @@ internal data class PrefetchRequest(
     val downloadUrl: String,
     val networkConstraint: NetworkType,
 )
+
+private data class AdSkipState(
+    val episodeUuid: String,
+    val filePath: String,
+    val player: Player,
+    val fileLength: Long,
+    val fileLastModified: Long,
+    val generation: Long,
+    val intervals: List<AdSkipInterval> = emptyList(),
+    val suggestion: AdSkipInterval? = null,
+) {
+    fun matches(episodeUuid: String?, filePath: String?, player: Player?, file: File): Boolean =
+        this.episodeUuid == episodeUuid && this.filePath == filePath && this.player === player &&
+            fileLength == file.length() && fileLastModified == file.lastModified()
+}
 
 internal fun buildPrefetchRequest(
     isFeatureEnabled: Boolean,

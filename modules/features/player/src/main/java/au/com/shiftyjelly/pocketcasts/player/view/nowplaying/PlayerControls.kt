@@ -13,6 +13,7 @@ import androidx.compose.material.LocalRippleConfiguration
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.RippleConfiguration
 import androidx.compose.material.RippleDefaults
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.map
 import au.com.shiftyjelly.pocketcasts.compose.AppTheme
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
@@ -73,6 +75,7 @@ fun PlayerControls(
             }
     }.observeAsState(PlayerControlsData())
 
+    val suggestedAd by playerViewModel.suggestedAd.collectAsStateWithLifecycle()
     Content(
         playerColors = playerColors,
         playerControlsData = playerControlsData,
@@ -82,6 +85,11 @@ fun PlayerControls(
         onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
         modifier = modifier,
     )
+    suggestedAd?.let { interval ->
+        TextButton(onClick = { playerViewModel.skipSuggestedAd(interval) }) {
+            TextH40(text = stringResource(LR.string.skip_detected_ad), color = playerColors.contrast01)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterialApi::class)

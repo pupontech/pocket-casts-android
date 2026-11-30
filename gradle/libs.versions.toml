@@ -66,6 +66,9 @@ credentials = "1.6.0"
 google-id = "1.2.1"
 
 [libraries]
+# Offline speech recognition
+vosk-android = "com.alphacephei:vosk-android:0.3.75"
+
 # JNA (required by UniFFI-generated fingerprint bindings)
 jna = { module = "net.java.dev.jna:jna", version = "5.18.1" }
 
