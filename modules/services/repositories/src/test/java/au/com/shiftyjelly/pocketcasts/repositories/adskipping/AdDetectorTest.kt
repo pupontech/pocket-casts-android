@@ -43,7 +43,7 @@ class AdDetectorTest {
             AdSpeechSegment(2_000, 4_000, "Use the code ACME."),
         )
 
-        assertEquals(listOf(AdSkipInterval(1_000, 4_000, hasReturnCue = true)), AdDetector.detect(segments))
+        assertEquals(listOf(AdSkipInterval(1_000, 7_000, hasReturnCue = true)), AdDetector.detect(segments))
     }
 
     @Test

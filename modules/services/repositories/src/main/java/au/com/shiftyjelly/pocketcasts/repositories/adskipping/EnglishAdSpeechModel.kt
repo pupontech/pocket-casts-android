@@ -95,7 +95,7 @@ class EnglishAdSpeechModel @Inject constructor(
                 }
             }
             check(totalBytes == EXPECTED_ARCHIVE_SIZE) { "Model archive size did not match the pinned size" }
-            check(digest.toHex() == EXPECTED_SHA256) { "Model archive checksum did not match" }
+            check(digest.digest().toHex() == EXPECTED_SHA256) { "Model archive checksum did not match" }
         } finally {
             connection.disconnect()
         }
