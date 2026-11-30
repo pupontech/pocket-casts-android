@@ -1,14 +1,19 @@
-# AI ad skipping for downloaded episodes
+# AI ad skipping
 
-**Proposed design for Android phone playback.** Analyze a completed download on the device and seek past detected sponsor reads during playback. Keep the original media timeline so chapters, bookmarks, transcripts, resume positions and sync still refer to the same audio. A listener can always return to a skipped passage.
+**Design for Android phone playback.** Detect sponsor reads across chapters, transcripts, and on-device audio analysis, then seek past them during playback. Keep the original media timeline so chapters, bookmarks, transcripts, resume positions and sync still refer to the same audio. A listener can always return to a skipped passage.
 
 ## First implementation on the fork
 
-In a phone `debugProd` build, open **Settings → Beta Features**, enable **Experimental English ad skipping for downloads**, then play a downloaded audio episode. The first eligible episode triggers a 41 MB model download. Playback can continue while the device analyzes the file. Open the full player during a detected break and tap **Skip detected ad** to seek to its end. On the first listen, breaks that have already passed by the time analysis completes will be available on replay.
+In a phone `debugProd` build, open **Settings → Beta Features**, enable **Experimental English ad skipping**, then play any episode. Detection is layered, from cheapest to most expensive:
 
-This pilot uses Vosk for on-device speech recognition and English phrase rules to identify a sponsor announcement, a call to action and a return to the show. Only a listener tap moves playback. The app caches timestamps under the audio file's SHA-256 digest and discards the transcript after analysis. The model download goes to Alpha Cephei. The recognizer receives the episode audio locally. [English speech model](https://alphacephei.com/vosk/models)
+1. **Sponsor-labeled chapters.** Native chapters tagged as sponsors are skipped directly — with a 10-second Undo and per-session suppression — bypassing Vosk entirely.
+2. **Instant transcript and show-notes pre-pass.** Show-notes timestamps plus a Pocket Casts transcript are matched in under a second and merged; this works for both streams and downloads.
+3. **Parallel on-device ASR.** A playhead-first Vosk pass transcribes downloaded audio in three overlapping chunks (15-second overlap, 60-second idle model unload) with RMS silence boundary snapping. A `WorkManager` queue analyzes downloads after they finish, and a persistent `noBackupFilesDir/ad-skip-v5` LRU cache stores the results.
+4. **Optional BYO-key LLM classifier.** `LlmAdClassifier` classifies numbered transcript text — never audio — for DeepSeek, Gemini, OpenAI, or a custom OpenAI-compatible HTTPS endpoint, falling back to the local `AdDetector` on any failure.
 
-The release plan below includes subsequent work on a trained ad classifier, analysis when a download completes, per-show controls and automatic skips. Accuracy, battery cost and device playback are pending measurement.
+On top of these layers sit per-podcast `Inherit / Off / Suggest / Auto` overrides, seekbar ad markers, and hands-free auto-skip with a 10-second Undo. The recognizer receives the episode audio locally. The model download goes to Alpha Cephei. [English speech model](https://alphacephei.com/vosk/models)
+
+Accuracy, battery cost and device playback are pending measurement.
 
 ## Why the audio copy matters
 

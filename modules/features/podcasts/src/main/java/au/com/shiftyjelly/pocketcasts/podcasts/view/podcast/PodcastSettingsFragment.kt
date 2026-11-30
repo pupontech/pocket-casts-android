@@ -97,6 +97,7 @@ class PodcastSettingsFragment :
                 onChangeAutoArchiveAfterInactiveSetting = ::showAutoArchiveAfterInactiveDialog,
                 onChangeAutoArchiveLimitSetting = ::showAutoArchiveLimitDialog,
                 onChangePlaybackEffects = viewModel::changePlaybackEffects,
+                onChangeAdSkipMode = viewModel::changeAdSkipMode,
                 onDecrementPlaybackSpeed = viewModel::decrementPlaybackSpeed,
                 onIncrementPlaybackSpeed = viewModel::incrementPlaybackSpeed,
                 onChangeTrimMode = viewModel::changeTrimMode,

@@ -33,6 +33,7 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import au.com.shiftyjelly.pocketcasts.compose.AppTheme
 import au.com.shiftyjelly.pocketcasts.compose.components.NumberStepper
+import au.com.shiftyjelly.pocketcasts.compose.components.SettingRadioDialogRow
 import au.com.shiftyjelly.pocketcasts.compose.components.SettingRow
 import au.com.shiftyjelly.pocketcasts.compose.components.SettingRowToggle
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH30
@@ -46,6 +47,7 @@ import au.com.shiftyjelly.pocketcasts.models.type.SmartRules
 import au.com.shiftyjelly.pocketcasts.models.type.SmartRules.PodcastsRule
 import au.com.shiftyjelly.pocketcasts.podcasts.R
 import au.com.shiftyjelly.pocketcasts.podcasts.viewmodel.PodcastSettingsViewModel
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.PodcastAdSkipMode
 import au.com.shiftyjelly.pocketcasts.repositories.playlist.Playlist
 import au.com.shiftyjelly.pocketcasts.repositories.playlist.SmartPlaylistPreview
 import au.com.shiftyjelly.pocketcasts.ui.theme.Theme.ThemeType
@@ -64,6 +66,7 @@ internal fun PodcastSettingsHomePage(
     onChangeUpNextGlobalSettings: () -> Unit,
     onChangeAutoArchiveSettings: () -> Unit,
     onChangePlaybackEffectsSettings: () -> Unit,
+    onChangeAdSkipMode: (PodcastAdSkipMode) -> Unit,
     onDecrementSkipFirst: () -> Unit,
     onIncrementSkipFirst: () -> Unit,
     onDecrementSkipLast: () -> Unit,
@@ -263,6 +266,30 @@ internal fun PodcastSettingsHomePage(
                 tint = iconTint,
             )
         }
+        val inheritAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_inherit)
+        val offAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_off)
+        val suggestAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_suggest)
+        val autoAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_auto)
+        SettingRadioDialogRow(
+            primaryText = stringResource(LR.string.podcast_settings_ad_skip_title),
+            secondaryText = when (uiState.adSkipMode) {
+                PodcastAdSkipMode.INHERIT -> inheritAdSkipLabel
+                PodcastAdSkipMode.OFF -> offAdSkipLabel
+                PodcastAdSkipMode.SUGGEST -> suggestAdSkipLabel
+                PodcastAdSkipMode.AUTO -> autoAdSkipLabel
+            },
+            options = PodcastAdSkipMode.entries,
+            savedOption = uiState.adSkipMode,
+            optionToLocalisedString = { mode ->
+                when (mode) {
+                    PodcastAdSkipMode.INHERIT -> inheritAdSkipLabel
+                    PodcastAdSkipMode.OFF -> offAdSkipLabel
+                    PodcastAdSkipMode.SUGGEST -> suggestAdSkipLabel
+                    PodcastAdSkipMode.AUTO -> autoAdSkipLabel
+                }
+            },
+            onSave = onChangeAdSkipMode,
+        )
         if (uiState.playlists.isNotEmpty()) {
             SettingRow(
                 primaryText = stringResource(LR.string.smart_playlists),
@@ -349,6 +376,7 @@ private fun PodcastSettingsHomePagePreview(
             onChangeUpNextGlobalSettings = {},
             onChangeAutoArchiveSettings = {},
             onChangePlaybackEffectsSettings = {},
+            onChangeAdSkipMode = {},
             onDecrementSkipFirst = {},
             onIncrementSkipFirst = {},
             onDecrementSkipLast = {},
