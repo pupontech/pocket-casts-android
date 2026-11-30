@@ -3098,6 +3098,8 @@
     <string name="skip_detected_ad">Skip detected ad</string>
     <string name="skip_detected_ad_with_duration">Skip detected ad (%1$s)</string>
     <string name="ad_skip_auto_skipped_undo">Skipped ad (%1$s) · Undo</string>
+    <string name="ad_skip_auto_skipped_chapter_undo">Skipped %1$s · Undo</string>
+    <string name="ad_skip_auto_skipped_chapter_undo_generic">Skipped sponsor chapter · Undo</string>
     <string name="ad_skip_downloading_model">Downloading ad-skip model… %1$d%%</string>
     <string name="ad_skip_extracting_model">Preparing ad-skip model…</string>
     <string name="ad_skip_scanning_progress">Scanning for ads… %1$d%%</string>
@@ -3121,4 +3123,22 @@
     <string name="settings_local_ad_skip_model_extracting">Extracting speech model…</string>
     <string name="settings_local_ad_skip_model_installed">Downloaded and ready (41 MB)</string>
     <string name="settings_local_ad_skip_model_failed">Download failed: %1$s. Tap to retry.</string>
+    <string name="settings_ad_skip_llm_title">AI transcript classifier</string>
+    <string name="settings_ad_skip_llm_summary">Send timestamped text transcripts (never audio) to your own AI API key for higher accuracy.</string>
+    <string name="settings_ad_skip_llm_provider_title">AI provider</string>
+    <string name="settings_ad_skip_llm_api_key_title">API key</string>
+    <string name="settings_ad_skip_llm_api_key_hint">Enter API key</string>
+    <string name="settings_ad_skip_llm_api_key_not_set">Not set</string>
+    <string name="settings_ad_skip_llm_api_key_configured">Configured (%1$s)</string>
+    <string name="settings_ad_skip_llm_model_title">Model override</string>
+    <string name="settings_ad_skip_llm_model_hint">Leave blank for provider default</string>
+    <string name="settings_ad_skip_llm_model_default">Default (%1$s)</string>
+    <string name="settings_ad_skip_llm_base_url_title">Custom HTTPS endpoint</string>
+    <string name="settings_ad_skip_llm_base_url_hint">https://example.com/v1/chat/completions</string>
+    <string name="settings_ad_skip_llm_base_url_not_set">Not set (HTTPS required)</string>
+    <string name="podcast_settings_ad_skip_title">Ad skipping</string>
+    <string name="podcast_settings_ad_skip_inherit">Use global default</string>
+    <string name="podcast_settings_ad_skip_off">Off</string>
+    <string name="podcast_settings_ad_skip_suggest">Suggest only</string>
+    <string name="podcast_settings_ad_skip_auto">Auto-skip</string>
 </resources>
