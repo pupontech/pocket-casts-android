@@ -45,6 +45,7 @@ import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.images.R
 import au.com.shiftyjelly.pocketcasts.models.to.PodcastGrouping
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.settings.notification.MediaActionsFragment
@@ -100,6 +101,8 @@ class PlaybackSettingsFragment : BaseFragment() {
     @Inject lateinit var eventHorizon: EventHorizon
 
     @Inject lateinit var generatedChaptersAvailability: GeneratedChaptersAvailability
+
+    @Inject lateinit var englishAdSpeechModel: EnglishAdSpeechModel
 
     @Inject @ApplicationScope
     lateinit var applicationScope: CoroutineScope
@@ -399,6 +402,46 @@ class PlaybackSettingsFragment : BaseFragment() {
                                         ),
                                     )
                                     settings.audioOnly.set(isAudioOnlyEnabled, updateModifiedAt = true)
+                                },
+                            )
+                        }
+
+                        SettingsItems.SETTINGS_HEADER_AD_SKIPPING -> {
+                            Column {
+                                Spacer(modifier = Modifier.height(SettingsSection.verticalPadding))
+                                SettingSectionHeader(
+                                    text = stringResource(LR.string.settings_ad_skipping_header),
+                                    indent = false,
+                                )
+                            }
+                        }
+
+                        SettingsItems.SETTINGS_LOCAL_AD_SKIPPING -> {
+                            var isAdSkipEnabled by remember {
+                                mutableStateOf(FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP))
+                            }
+                            LocalAdSkipping(
+                                saved = isAdSkipEnabled,
+                                onSave = { enabled ->
+                                    isAdSkipEnabled = enabled
+                                    FeatureFlag.setEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP, enabled)
+                                    if (enabled) {
+                                        applicationScope.launch {
+                                            englishAdSpeechModel.ensureInstalled()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+
+                        SettingsItems.SETTINGS_LOCAL_AD_SKIPPING_MODEL -> {
+                            val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
+                            LocalAdSkippingModelStatus(
+                                state = modelState,
+                                onDownloadClick = {
+                                    applicationScope.launch {
+                                        englishAdSpeechModel.ensureInstalled()
+                                    }
                                 },
                             )
                         }
@@ -729,6 +772,49 @@ class PlaybackSettingsFragment : BaseFragment() {
         indent = false,
     )
 
+    @Composable
+    private fun LocalAdSkipping(
+        saved: Boolean,
+        onSave: (Boolean) -> Unit,
+    ) = SettingRow(
+        primaryText = stringResource(LR.string.settings_local_ad_skip_title),
+        secondaryText = stringResource(LR.string.settings_local_ad_skip_summary),
+        toggle = SettingRowToggle.Switch(checked = saved),
+        modifier = Modifier.toggleable(value = saved, role = Role.Switch) { onSave(!saved) },
+        indent = false,
+    )
+
+    @Composable
+    private fun LocalAdSkippingModelStatus(
+        state: EnglishAdSpeechModel.State,
+        onDownloadClick: () -> Unit,
+    ) {
+        val secondaryText = when (state) {
+            EnglishAdSpeechModel.State.NotDownloaded -> stringResource(LR.string.settings_local_ad_skip_model_not_downloaded)
+
+            is EnglishAdSpeechModel.State.Downloading -> stringResource(
+                LR.string.settings_local_ad_skip_model_downloading,
+                state.progressPercent,
+            )
+
+            EnglishAdSpeechModel.State.Extracting -> stringResource(LR.string.settings_local_ad_skip_model_extracting)
+
+            EnglishAdSpeechModel.State.Installed -> stringResource(LR.string.settings_local_ad_skip_model_installed)
+
+            is EnglishAdSpeechModel.State.Failed -> stringResource(
+                LR.string.settings_local_ad_skip_model_failed,
+                state.message,
+            )
+        }
+        val canDownload = state is EnglishAdSpeechModel.State.NotDownloaded || state is EnglishAdSpeechModel.State.Failed
+        SettingRow(
+            primaryText = stringResource(LR.string.settings_local_ad_skip_model_title),
+            secondaryText = secondaryText,
+            modifier = if (canDownload) Modifier.clickable(onClick = onDownloadClick) else Modifier,
+            indent = false,
+        )
+    }
+
     private fun showSetAllGroupingDialog(grouping: PodcastGrouping) {
         ConfirmationDialog()
             .setButtonType(ConfirmationDialog.ButtonType.Normal(getString(LR.string.settings_apply_to_existing)))
@@ -790,6 +876,9 @@ private enum class SettingsItems {
     SETTINGS_ADJUST_REMAINING_TIME,
     SETTINGS_GENERAL_AUTOPLAY,
     SETTINGS_AUDIO_ONLY,
+    SETTINGS_HEADER_AD_SKIPPING,
+    SETTINGS_LOCAL_AD_SKIPPING,
+    SETTINGS_LOCAL_AD_SKIPPING_MODEL,
     SETTINGS_HEADER_CHAPTERS,
     SETTINGS_GENERATED_CHAPTERS,
     SETTINGS_HEADER_SLEEP_TIMER,

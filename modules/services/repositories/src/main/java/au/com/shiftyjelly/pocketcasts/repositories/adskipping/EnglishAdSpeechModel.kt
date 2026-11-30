@@ -13,8 +13,12 @@ import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,14 +28,40 @@ import kotlinx.coroutines.withContext
 class EnglishAdSpeechModel @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
+    sealed interface State {
+        data object NotDownloaded : State
+        data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : State {
+            val progressPercent: Int
+                get() = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+        }
+        data object Extracting : State
+        data object Installed : State
+        data class Failed(val message: String) : State
+    }
+
     private val installMutex = Mutex()
+    private val _state = MutableStateFlow<State>(
+        if (isInstalled(File(context.noBackupFilesDir, MODEL_DIRECTORY))) State.Installed else State.NotDownloaded,
+    )
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    suspend fun ensureInstalled(): Result<File> = try {
+        Result.success(directory())
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     /** Returns the installed model directory, downloading and validating it if needed. */
     suspend fun directory(): File = installMutex.withLock {
         withContext(Dispatchers.IO) {
             val root = context.noBackupFilesDir
             val target = File(root, MODEL_DIRECTORY)
-            if (isInstalled(target)) return@withContext target
+            if (isInstalled(target)) {
+                _state.value = State.Installed
+                return@withContext target
+            }
 
             val archive = File(root, "$MODEL_DIRECTORY.zip.part")
             val extraction = File(root, "$MODEL_DIRECTORY.installing")
@@ -40,7 +70,9 @@ class EnglishAdSpeechModel @Inject constructor(
             extraction.deleteRecursively()
             previous.deleteRecursively()
             try {
+                _state.value = State.Downloading(0L, EXPECTED_ARCHIVE_SIZE)
                 downloadAndVerify(archive)
+                _state.value = State.Extracting
                 extractVerifiedArchive(archive, extraction)
                 val modelDirectory = File(extraction, MODEL_DIRECTORY)
                 check(isInstalled(modelDirectory)) { "The downloaded archive did not contain a usable model" }
@@ -54,7 +86,14 @@ class EnglishAdSpeechModel @Inject constructor(
                 }
                 previous.deleteRecursively()
                 extraction.deleteRecursively()
+                _state.value = State.Installed
                 target
+            } catch (error: CancellationException) {
+                _state.value = if (isInstalled(target)) State.Installed else State.NotDownloaded
+                throw error
+            } catch (error: Exception) {
+                _state.value = State.Failed(error.message ?: error.javaClass.simpleName)
+                throw error
             } finally {
                 archive.delete()
                 extraction.deleteRecursively()
@@ -78,6 +117,7 @@ class EnglishAdSpeechModel @Inject constructor(
             }
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
+            var lastReportedPercent = 0
             BufferedInputStream(connection.inputStream).use { input ->
                 FileOutputStream(destination).use { fileOutput ->
                     BufferedOutputStream(fileOutput).use { output ->
@@ -90,6 +130,11 @@ class EnglishAdSpeechModel @Inject constructor(
                             check(totalBytes <= EXPECTED_ARCHIVE_SIZE) { "Model archive exceeds expected size" }
                             digest.update(buffer, 0, count)
                             output.write(buffer, 0, count)
+                            val percent = ((totalBytes * 100L) / EXPECTED_ARCHIVE_SIZE).toInt().coerceIn(0, 100)
+                            if (percent != lastReportedPercent) {
+                                lastReportedPercent = percent
+                                _state.value = State.Downloading(totalBytes, EXPECTED_ARCHIVE_SIZE)
+                            }
                         }
                     }
                 }
@@ -137,8 +182,7 @@ class EnglishAdSpeechModel @Inject constructor(
         }
     }
 
-    private fun isInstalled(directory: File): Boolean =
-        directory.isDirectory && File(directory, "am/final.mdl").isFile
+    private fun isInstalled(directory: File): Boolean = directory.isDirectory && File(directory, "am/final.mdl").isFile
 
     private fun ByteArray.toHex(): String = joinToString("") { byte -> "%02x".format(byte) }
 

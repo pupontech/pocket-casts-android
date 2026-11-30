@@ -77,8 +77,10 @@ object AdDetector {
                     ctaStartTime - sponsorTime <= MAX_SPONSOR_TO_CTA_MS &&
                     ctaTime - sponsorTime <= MAX_AD_DURATION_MS &&
                     !returnPrecedesCta &&
-                    (returnTime == null ||
-                        (returnTime > sponsorTime && returnTime - sponsorTime <= MAX_AD_DURATION_MS))
+                    (
+                        returnTime == null ||
+                            (returnTime > sponsorTime && returnTime - sponsorTime <= MAX_AD_DURATION_MS)
+                        )
                 if (bounded && ctaTime > sponsorTime) {
                     val end = if (returnTime != null && returnTime >= ctaTime) returnTime else ctaTime
                     if (end > sponsorTime) {
@@ -108,6 +110,5 @@ object AdDetector {
         return chunks
     }
 
-    private fun segmentAt(ranges: List<IntRange>, characterIndex: Int): Int =
-        ranges.indexOfFirst { characterIndex in it }.coerceAtLeast(0)
+    private fun segmentAt(ranges: List<IntRange>, characterIndex: Int): Int = ranges.indexOfFirst { characterIndex in it }.coerceAtLeast(0)
 }

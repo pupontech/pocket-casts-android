@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,18 +77,22 @@ fun PlayerControls(
     }.observeAsState(PlayerControlsData())
 
     val suggestedAd by playerViewModel.suggestedAd.collectAsStateWithLifecycle()
-    Content(
-        playerColors = playerColors,
-        playerControlsData = playerControlsData,
-        onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
-        onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
-        onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
-        onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+    Column(
         modifier = modifier,
-    )
-    suggestedAd?.let { interval ->
-        TextButton(onClick = { playerViewModel.skipSuggestedAd(interval) }) {
-            TextH40(text = stringResource(LR.string.skip_detected_ad), color = playerColors.contrast01)
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Content(
+            playerColors = playerColors,
+            playerControlsData = playerControlsData,
+            onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
+            onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
+            onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
+            onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+        )
+        suggestedAd?.let { interval ->
+            TextButton(onClick = { playerViewModel.skipSuggestedAd(interval) }) {
+                TextH40(text = stringResource(LR.string.skip_detected_ad), color = playerColors.contrast01)
+            }
         }
     }
 }

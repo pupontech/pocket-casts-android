@@ -3096,4 +3096,13 @@
     <string name="device_approve_error_title">Device approval failed</string>
     <string name="device_approve_error_message">Please try again later.</string>
     <string name="skip_detected_ad">Skip detected ad</string>
+    <string name="settings_ad_skipping_header">Ad skipping</string>
+    <string name="settings_local_ad_skip_title">Suggest ad skips for downloads</string>
+    <string name="settings_local_ad_skip_summary">Analyzes downloaded English episodes on-device and shows a skip button during detected sponsor reads.</string>
+    <string name="settings_local_ad_skip_model_title">Speech recognition model</string>
+    <string name="settings_local_ad_skip_model_not_downloaded">Not downloaded (41 MB). Tap to download.</string>
+    <string name="settings_local_ad_skip_model_downloading">Downloading speech model… %1$d%%</string>
+    <string name="settings_local_ad_skip_model_extracting">Extracting speech model…</string>
+    <string name="settings_local_ad_skip_model_installed">Downloaded and ready (41 MB)</string>
+    <string name="settings_local_ad_skip_model_failed">Download failed: %1$s. Tap to retry.</string>
 </resources>

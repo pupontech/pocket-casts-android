@@ -2506,7 +2506,12 @@ open class PlaybackManager @Inject constructor(
         adSkipAnalysisJob?.cancel()
         val generation = adSkipGeneration.incrementAndGet()
         val pending = AdSkipState(
-            episode.uuid, file.absolutePath, currentPlayer, file.length(), file.lastModified(), generation,
+            episode.uuid,
+            file.absolutePath,
+            currentPlayer,
+            file.length(),
+            file.lastModified(),
+            generation,
         )
         adSkipState.value = pending
         adSkipAnalysisJob = launch {
@@ -3330,9 +3335,8 @@ private data class AdSkipState(
     val intervals: List<AdSkipInterval> = emptyList(),
     val suggestion: AdSkipInterval? = null,
 ) {
-    fun matches(episodeUuid: String?, filePath: String?, player: Player?, file: File): Boolean =
-        this.episodeUuid == episodeUuid && this.filePath == filePath && this.player === player &&
-            fileLength == file.length() && fileLastModified == file.lastModified()
+    fun matches(episodeUuid: String?, filePath: String?, player: Player?, file: File): Boolean = this.episodeUuid == episodeUuid && this.filePath == filePath && this.player === player &&
+        fileLength == file.length() && fileLastModified == file.lastModified()
 }
 
 internal fun buildPrefetchRequest(

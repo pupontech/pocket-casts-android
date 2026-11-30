@@ -96,6 +96,7 @@ object DownloadedAudioTranscriber {
                         pcmEncoding = format.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                         resampler.configure(decodedChannels, decodedSampleRate, pcmEncoding)
                     }
+
                     outputIndex >= 0 -> {
                         if (info.size > MAX_OUTPUT_BUFFER_BYTES) {
                             throw IllegalStateException("Decoder returned an unexpectedly large audio buffer")
@@ -191,6 +192,5 @@ object DownloadedAudioTranscriber {
         }
     }
 
-    private fun MediaFormat.intOr(key: String, fallback: Int): Int =
-        if (containsKey(key)) getInteger(key) else fallback
+    private fun MediaFormat.intOr(key: String, fallback: Int): Int = if (containsKey(key)) getInteger(key) else fallback
 }
