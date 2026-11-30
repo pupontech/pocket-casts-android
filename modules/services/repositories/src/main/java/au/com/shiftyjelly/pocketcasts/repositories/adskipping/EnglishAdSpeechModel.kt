@@ -103,47 +103,68 @@ class EnglishAdSpeechModel @Inject constructor(
     }
 
     private suspend fun downloadAndVerify(destination: File) {
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            instanceFollowRedirects = false
-            requestMethod = "GET"
-        }
+        var url = URL(MODEL_URL)
+        var connection: HttpURLConnection? = null
         try {
-            check(connection.url.protocol == "https") { "Model download must use HTTPS" }
-            connection.connect()
-            check(connection.responseCode == HttpURLConnection.HTTP_OK) {
-                "Model download failed with HTTP ${connection.responseCode}"
+            var hops = 0
+            while (true) {
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    instanceFollowRedirects = false
+                    requestMethod = "GET"
+                }
+                check(connection.url.protocol == "https") { "Model download must use HTTPS" }
+                connection.connect()
+                val responseCode = connection.responseCode
+                if (responseCode in REDIRECT_STATUS_CODES) {
+                    check(hops < MAX_REDIRECT_HOPS) { "Model download exceeded $MAX_REDIRECT_HOPS redirects" }
+                    val location = connection.getHeaderField("Location")
+                    require(!location.isNullOrBlank()) { "Redirect missing Location header" }
+                    val next = URL(url, location)
+                    check(next.protocol == "https") { "Model download redirect must use HTTPS" }
+                    connection.disconnect()
+                    connection = null
+                    url = next
+                    hops++
+                    continue
+                }
+                check(responseCode == HttpURLConnection.HTTP_OK) { "Model download failed with HTTP $responseCode" }
+                downloadBody(connection, destination)
+                return
             }
-            val digest = MessageDigest.getInstance("SHA-256")
-            var totalBytes = 0L
-            var lastReportedPercent = 0
-            BufferedInputStream(connection.inputStream).use { input ->
-                FileOutputStream(destination).use { fileOutput ->
-                    BufferedOutputStream(fileOutput).use { output ->
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            totalBytes += count
-                            check(totalBytes <= EXPECTED_ARCHIVE_SIZE) { "Model archive exceeds expected size" }
-                            digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
-                            val percent = ((totalBytes * 100L) / EXPECTED_ARCHIVE_SIZE).toInt().coerceIn(0, 100)
-                            if (percent != lastReportedPercent) {
-                                lastReportedPercent = percent
-                                _state.value = State.Downloading(totalBytes, EXPECTED_ARCHIVE_SIZE)
-                            }
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private suspend fun downloadBody(connection: HttpURLConnection, destination: File) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var totalBytes = 0L
+        var lastReportedPercent = 0
+        BufferedInputStream(connection.inputStream).use { input ->
+            FileOutputStream(destination).use { fileOutput ->
+                BufferedOutputStream(fileOutput).use { output ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        totalBytes += count
+                        check(totalBytes <= EXPECTED_ARCHIVE_SIZE) { "Model archive exceeds expected size" }
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                        val percent = ((totalBytes * 100L) / EXPECTED_ARCHIVE_SIZE).toInt().coerceIn(0, 100)
+                        if (percent != lastReportedPercent) {
+                            lastReportedPercent = percent
+                            _state.value = State.Downloading(totalBytes, EXPECTED_ARCHIVE_SIZE)
                         }
                     }
                 }
             }
-            check(totalBytes == EXPECTED_ARCHIVE_SIZE) { "Model archive size did not match the pinned size" }
-            check(digest.digest().toHex() == EXPECTED_SHA256) { "Model archive checksum did not match" }
-        } finally {
-            connection.disconnect()
         }
+        check(totalBytes == EXPECTED_ARCHIVE_SIZE) { "Model archive size did not match the pinned size" }
+        check(digest.digest().toHex() == EXPECTED_SHA256) { "Model archive checksum did not match" }
     }
 
     private suspend fun extractVerifiedArchive(archive: File, destination: File) {
@@ -194,5 +215,7 @@ class EnglishAdSpeechModel @Inject constructor(
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 30_000
         const val BUFFER_SIZE = 64 * 1024
+        const val MAX_REDIRECT_HOPS = 3
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

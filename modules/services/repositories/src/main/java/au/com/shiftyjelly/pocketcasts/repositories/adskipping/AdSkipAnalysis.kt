@@ -1,9 +1,6 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
-import android.system.Os
-import android.system.OsConstants
-import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.models.to.Transcript
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
@@ -11,23 +8,25 @@ import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTiming
 import au.com.shiftyjelly.pocketcasts.repositories.shownotes.ShowNotesManager
 import au.com.shiftyjelly.pocketcasts.repositories.transcript.TranscriptManager
 import au.com.shiftyjelly.pocketcasts.servers.shownotes.ShowNotesState
-import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
-import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,9 +40,13 @@ class AdSkipAnalysis @Inject constructor(
     private val showNotesManager: Lazy<ShowNotesManager>,
     private val transcriptManager: Lazy<TranscriptManager>,
     private val fingerprintTimingManager: Lazy<FingerprintTimingManager>,
-    @ApplicationScope private val applicationScope: CoroutineScope,
 ) {
-    private val mutex = Mutex()
+    private val registry = ConcurrentHashMap<String, ActiveScan>()
+    private val backgroundMutex = Mutex()
+    private val foregroundActive = MutableStateFlow(0)
+
+    @Volatile
+    private var legacyCleanupDone = false
 
     val modelState: StateFlow<EnglishAdSpeechModel.State> = model.state
 
@@ -52,6 +55,8 @@ class AdSkipAnalysis @Inject constructor(
      * 1. Triggers show-notes loading (populating server/JSON chapters and transcript URLs).
      * 2. Parses show-notes timestamped sponsor entries (Podcast Addict style).
      * 3. Analyzes Pocket Casts' timestamped transcript if available.
+     *
+     * Show-notes and transcript detections are merged so dynamic mid-rolls in transcripts are never missed.
      */
     suspend fun fastIntervals(
         podcastUuid: String?,
@@ -65,37 +70,51 @@ class AdSkipAnalysis @Inject constructor(
                         showNotesHtml = state.showNotes,
                         episodeDurationMs = episodeDurationMs,
                     )
+
                     else -> emptyList()
                 }
             }.getOrElse { emptyList() }
         } else {
             emptyList()
         }
+
+        val transcriptIntervals = detectTranscriptIntervals(episodeUuid)
+
         if (showNotesSponsorIntervals.isNotEmpty()) {
             Timber.i(
                 "AdSkipAnalysis: show-notes timestamps for %s -> %d sponsor interval(s)",
                 episodeUuid,
                 showNotesSponsorIntervals.size,
             )
-            return@withContext showNotesSponsorIntervals
         }
+        if (transcriptIntervals.isNotEmpty()) {
+            Timber.i(
+                "AdSkipAnalysis: transcript pre-pass for %s -> %d interval(s): %s",
+                episodeUuid,
+                transcriptIntervals.size,
+                transcriptIntervals.joinToString { "${it.startMs}..${it.endMs}ms" },
+            )
+        }
+        mergeAdSkipIntervals(showNotesSponsorIntervals + transcriptIntervals)
+    }
 
+    private suspend fun detectTranscriptIntervals(episodeUuid: String): List<AdSkipInterval> {
         val transcript = runCatching {
             val manager = transcriptManager.get()
             (manager.loadTranscript(episodeUuid) as? Transcript.Text)
                 ?: manager.loadGeneratedTranscript(episodeUuid)
-        }.getOrNull() ?: return@withContext emptyList()
+        }.getOrNull() ?: return emptyList()
 
         val fp = fingerprintTimingManager.get().takeIf { it.activeEpisodeUuid == episodeUuid }
         val segments = transcript.entries.flatMap { entry ->
             when (entry) {
                 is TranscriptEntry.Text -> {
                     if (entry.words.isNotEmpty()) {
-                        entry.words.mapNotNull { w ->
-                            if (w.startTimeMs >= 0L && w.endTimeMs > w.startTimeMs && w.text.isNotBlank()) {
-                                val start = fp?.playbackTimeMs(w.startTimeMs / 1000.0)?.toLong() ?: w.startTimeMs
-                                val end = fp?.playbackTimeMs(w.endTimeMs / 1000.0)?.toLong() ?: w.endTimeMs
-                                if (end > start) AdSpeechSegment(start, end, w.text) else null
+                        entry.words.mapNotNull { word ->
+                            if (word.startTimeMs >= 0L && word.endTimeMs > word.startTimeMs && word.text.isNotBlank()) {
+                                val start = fp?.playbackTimeMs(word.startTimeMs / 1000.0)?.toLong() ?: word.startTimeMs
+                                val end = fp?.playbackTimeMs(word.endTimeMs / 1000.0)?.toLong() ?: word.endTimeMs
+                                if (end > start) AdSpeechSegment(start, end, word.text) else null
                             } else {
                                 null
                             }
@@ -108,110 +127,242 @@ class AdSkipAnalysis @Inject constructor(
                         emptyList()
                     }
                 }
+
                 else -> emptyList()
             }
         }
-        if (segments.isEmpty()) return@withContext emptyList()
-        val detected = AdDetector.detect(segments)
-        Timber.i(
-            "AdSkipAnalysis: transcript pre-pass for %s (%d segments) -> %d interval(s): %s",
-            episodeUuid,
-            segments.size,
-            detected.size,
-            detected.joinToString { "${it.startMs}..${it.endMs}ms" },
-        )
-        detected
+        if (segments.isEmpty()) return emptyList()
+        return AdDetector.detect(segments)
     }
 
-    /** Enqueues a serialized post-download background scan (Podcast Addict style) so skips are ready before playback. */
-    fun enqueueBackgroundScan(file: File) {
-        if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) return
-        if (model.state.value !is EnglishAdSpeechModel.State.Installed) return
-        if (!file.isFile || !file.canRead()) return
-        applicationScope.launch(Dispatchers.IO) {
-            try {
-                intervals(file)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                Timber.w(error, "Background ad scan skipped for %s", file.name)
-            }
-        }
+    /** Enqueues the post-download scan through WorkManager so it runs under battery/background constraints. */
+    fun enqueueBackgroundScan(episodeUuid: String, file: File) {
+        AdSkipScanWorker.enqueue(context, episodeUuid, file.path)
     }
 
+    /**
+     * Foreground scan for the currently-playing download. Attaches to any in-flight scan for the same file
+     * instead of re-transcribing, and is prioritized over queued background scans.
+     */
     suspend fun intervals(
         file: File,
         onProgress: (Int) -> Unit = {},
         onPartialIntervals: (List<AdSkipInterval>) -> Unit = {},
+        startHintMs: Long = 0L,
     ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            // Downloads can be replaced while queued. Hash and decode the same open inode.
-            file.inputStream().use { source ->
-                val opened = Os.fstat(source.fd)
-                val cache = File(context.cacheDir, CACHE_DIR_NAME)
-                val entry = File(cache, source.digest())
-                val cached = readIntervals(entry)
-                val intervals = cached ?: run {
-                    Os.lseek(source.fd, 0L, OsConstants.SEEK_SET)
-                    val modelDir = model.directory()
-                    val transcript = DownloadedAudioTranscriber.transcribe(
-                        source = source.fd,
-                        modelDir = modelDir,
-                        onProgress = onProgress,
-                        onPartialSegments = { partial ->
-                            val partialDetected = AdDetector.detect(partial)
-                            if (partialDetected.isNotEmpty()) {
-                                onPartialIntervals(partialDetected)
-                            }
-                        },
-                    )
-                    val detected = AdDetector.detect(transcript)
-                    Timber.i(
-                        "AdSkipAnalysis: transcribed %s (%d words) -> %d interval(s): %s",
-                        file.name,
-                        transcript.size,
-                        detected.size,
-                        detected.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
-                    )
-                    detected
-                }
-                if (cached != null) {
-                    Timber.i(
-                        "AdSkipAnalysis: cache hit for %s -> %d interval(s): %s",
-                        file.name,
-                        cached.size,
-                        cached.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
-                    )
-                }
-                val current = Os.stat(file.absolutePath)
-                if (current.st_ino != opened.st_ino || current.st_dev != opened.st_dev ||
-                    current.st_size != opened.st_size || current.st_mtime != opened.st_mtime
-                ) {
-                    return@withLock emptyList()
-                }
-                if (cached == null) writeIntervals(entry, intervals)
-                intervals
-            }
+        cleanupLegacyCachesOnce()
+        val fingerprint = fastAdSkipFingerprint(file)
+        val cacheEntry = cacheFileFor(fingerprint)
+        val cached = AdSkipCache.read(cacheEntry)
+        if (cached != null) {
+            touchCacheEntry(cacheEntry)
+            onProgress(100)
+            return@withContext cached
+        }
+
+        foregroundActive.update { it + 1 }
+        try {
+            scanInternal(file, fingerprint, startHintMs, onProgress, onPartialIntervals)
+        } finally {
+            foregroundActive.update { it - 1 }
         }
     }
+
+    /** Serialized, low-priority scan that yields to foreground scans before starting. */
+    suspend fun backgroundScan(file: File): List<AdSkipInterval> = withContext(Dispatchers.IO) {
+        cleanupLegacyCachesOnce()
+        if (!file.isFile || !file.canRead()) return@withContext emptyList()
+        val fingerprint = fastAdSkipFingerprint(file)
+        if (AdSkipCache.read(cacheFileFor(fingerprint)) != null) return@withContext emptyList()
+        if (registry[fingerprint]?.result?.isActive == true) return@withContext emptyList()
+
+        backgroundMutex.withLock {
+            foregroundActive.first { it == 0 }
+            scanInternal(file, fingerprint, startHintMs = 0L, onProgress = {}, onPartialIntervals = {})
+        }
+    }
+
+    private suspend fun scanInternal(
+        file: File,
+        fingerprint: String,
+        startHintMs: Long,
+        onProgress: (Int) -> Unit,
+        onPartialIntervals: (List<AdSkipInterval>) -> Unit,
+    ): List<AdSkipInterval> {
+        val existing = registry[fingerprint]
+        if (existing != null && existing.result.isActive) {
+            return attachTo(existing, onProgress, onPartialIntervals)
+        }
+
+        val progress = MutableStateFlow(0)
+        val partials = MutableSharedFlow<List<AdSkipInterval>>(extraBufferCapacity = 64)
+        val result = CompletableDeferred<List<AdSkipInterval>>()
+        val scan = ActiveScan(progress, partials, result)
+        val previous = registry.putIfAbsent(fingerprint, scan)
+        if (previous != null && previous.result.isActive) {
+            return attachTo(previous, onProgress, onPartialIntervals)
+        }
+
+        try {
+            onProgress(0)
+            val intervals = performScan(
+                file = file,
+                fingerprint = fingerprint,
+                startHintMs = startHintMs,
+                progress = progress,
+                partials = partials,
+                onProgress = onProgress,
+                onPartialIntervals = onPartialIntervals,
+            )
+            result.complete(intervals)
+            return intervals
+        } catch (error: CancellationException) {
+            result.cancel(error)
+            throw error
+        } catch (error: Throwable) {
+            result.completeExceptionally(error)
+            throw error
+        } finally {
+            registry.remove(fingerprint, scan)
+        }
+    }
+
+    private suspend fun performScan(
+        file: File,
+        fingerprint: String,
+        startHintMs: Long,
+        progress: MutableStateFlow<Int>,
+        partials: MutableSharedFlow<List<AdSkipInterval>>,
+        onProgress: (Int) -> Unit,
+        onPartialIntervals: (List<AdSkipInterval>) -> Unit,
+    ): List<AdSkipInterval> {
+        fun reportProgress(value: Int) {
+            progress.value = value
+            onProgress(value)
+        }
+
+        fun reportPartials(value: List<AdSkipInterval>) {
+            partials.tryEmit(value)
+            onPartialIntervals(value)
+        }
+
+        val modelDir = model.directory()
+        val transcript = DownloadedAudioTranscriber.transcribe(
+            file = file,
+            modelDir = modelDir,
+            startHintMs = startHintMs,
+            onProgress = { reportProgress(it) },
+            onPartialSegments = { segments, _ ->
+                val detected = AdDetector.detect(segments)
+                if (detected.isNotEmpty()) reportPartials(detected)
+            },
+        )
+        val detected = AdDetector.detect(transcript.segments)
+        Timber.i(
+            "AdSkipAnalysis: transcribed %s (%d words) -> %d interval(s): %s",
+            file.name,
+            transcript.segments.size,
+            detected.size,
+            detected.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
+        )
+        AdSkipCache.write(cacheFileFor(fingerprint), detected)
+        AdSkipCache.prune(cacheDirectory(), MAX_CACHE_ENTRIES)
+        return detected
+    }
+
+    private suspend fun attachTo(
+        scan: ActiveScan,
+        onProgress: (Int) -> Unit,
+        onPartialIntervals: (List<AdSkipInterval>) -> Unit,
+    ): List<AdSkipInterval> = coroutineScope {
+        val progressJob = launch { scan.progress.collect { onProgress(it) } }
+        val partialsJob = launch { scan.partials.collect { onPartialIntervals(it) } }
+        try {
+            scan.result.await()
+        } finally {
+            progressJob.cancel()
+            partialsJob.cancel()
+        }
+    }
+
+    private fun cacheDirectory(): File = File(context.noBackupFilesDir, CACHE_DIR_NAME)
+
+    private fun cacheFileFor(fingerprint: String): File = File(cacheDirectory(), fingerprint)
+
+    private fun touchCacheEntry(entry: File) {
+        runCatching { entry.setLastModified(System.currentTimeMillis()) }
+    }
+
+    private fun cleanupLegacyCachesOnce() {
+        if (legacyCleanupDone) return
+        synchronized(this) {
+            if (legacyCleanupDone) return
+            for (version in 1..4) {
+                File(context.cacheDir, "ad-skip-v$version").deleteRecursively()
+            }
+            legacyCleanupDone = true
+        }
+    }
+
+    private class ActiveScan(
+        val progress: MutableStateFlow<Int>,
+        val partials: MutableSharedFlow<List<AdSkipInterval>>,
+        val result: CompletableDeferred<List<AdSkipInterval>>,
+    )
 
     private companion object {
-        const val CACHE_DIR_NAME = "ad-skip-v4"
+        const val CACHE_DIR_NAME = "ad-skip-v5"
+        const val MAX_CACHE_ENTRIES = 500
     }
+}
 
-    private suspend fun InputStream.digest(): String {
-        val sha = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            coroutineContext.ensureActive()
-            val count = read(buffer)
-            if (count < 0) break
-            sha.update(buffer, 0, count)
+/** Merges overlapping ad intervals (used to combine show-notes and transcript detections). */
+internal fun mergeAdSkipIntervals(intervals: List<AdSkipInterval>): List<AdSkipInterval> {
+    val sorted = intervals.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+    val merged = mutableListOf<AdSkipInterval>()
+    for (interval in sorted) {
+        val previous = merged.lastOrNull()
+        if (previous != null && interval.startMs <= previous.endMs) {
+            merged[merged.lastIndex] = AdSkipInterval(
+                startMs = previous.startMs,
+                endMs = maxOf(previous.endMs, interval.endMs),
+                hasReturnCue = previous.hasReturnCue || interval.hasReturnCue,
+            )
+        } else {
+            merged += interval
         }
-        return sha.digest().joinToString("") { "%02x".format(it) }
     }
+    return merged
+}
 
-    private fun readIntervals(entry: File): List<AdSkipInterval>? {
+private const val FINGERPRINT_CHUNK_SIZE = 64 * 1024
+
+/** Fast, cheap file fingerprint: file size plus SHA-256 of the first/middle/last 64 KB. */
+internal fun fastAdSkipFingerprint(file: File): String {
+    val size = file.length()
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(FINGERPRINT_CHUNK_SIZE)
+    RandomAccessFile(file, "r").use { raf ->
+        digest.update(readFingerprintChunk(raf, 0L, buffer))
+        if (size > FINGERPRINT_CHUNK_SIZE * 2L) {
+            digest.update(readFingerprintChunk(raf, (size - FINGERPRINT_CHUNK_SIZE) / 2L, buffer))
+        }
+        digest.update(readFingerprintChunk(raf, (size - FINGERPRINT_CHUNK_SIZE).coerceAtLeast(0L), buffer))
+    }
+    val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    return "${size.toString(16)}-$hash"
+}
+
+private fun readFingerprintChunk(raf: RandomAccessFile, offset: Long, buffer: ByteArray): ByteArray {
+    raf.seek(offset)
+    val read = raf.read(buffer)
+    if (read <= 0) return ByteArray(0)
+    return buffer.copyOf(read)
+}
+
+/** Persistent on-device skip-map cache backed by the app's no-backup directory. */
+internal object AdSkipCache {
+    fun read(entry: File): List<AdSkipInterval>? {
         if (!entry.isFile) return null
         if (entry.length() < 4) return null
         return DataInputStream(entry.inputStream().buffered()).use { input ->
@@ -221,7 +372,7 @@ class AdSkipAnalysis @Inject constructor(
         }
     }
 
-    private fun writeIntervals(entry: File, intervals: List<AdSkipInterval>) {
+    fun write(entry: File, intervals: List<AdSkipInterval>) {
         val directory = requireNotNull(entry.parentFile)
         directory.mkdirs()
         val staging = File.createTempFile("intervals", ".tmp", directory)
@@ -238,5 +389,13 @@ class AdSkipAnalysis @Inject constructor(
         } finally {
             staging.delete()
         }
+    }
+
+    fun prune(directory: File, maxEntries: Int) {
+        val files = directory.listFiles() ?: return
+        if (files.size <= maxEntries) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(maxEntries)
+            .forEach { it.delete() }
     }
 }
