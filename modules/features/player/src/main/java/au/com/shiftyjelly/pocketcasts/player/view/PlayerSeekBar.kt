@@ -195,7 +195,9 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
             val left = trackLeft + (trackRight - trackLeft) * (startMs / durationMs).coerceIn(0f, 1f)
             val right = trackLeft + (trackRight - trackLeft) * (endMs / durationMs).coerceIn(0f, 1f)
             val width = (right - left).coerceAtLeast(minWidth)
-            markerRect.set(left, centerY - thickness / 2f, left + width, centerY + thickness / 2f)
+            val clampedRight = (left + width).coerceAtMost(trackRight)
+            val clampedLeft = (clampedRight - width).coerceAtLeast(trackLeft)
+            markerRect.set(clampedLeft, centerY - thickness / 2f, clampedRight, centerY + thickness / 2f)
             canvas.drawRoundRect(markerRect, thickness / 2f, thickness / 2f, adMarkerPaint)
         }
 
