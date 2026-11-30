@@ -25,16 +25,21 @@ object DownloadedAudioTranscriber {
     private const val MAX_OUTPUT_BUFFER_BYTES = 1_048_576
 
     /** [modelDir] must be an unpacked Vosk model directory provisioned by the app. */
-    suspend fun transcribe(source: FileDescriptor, modelDir: File): List<AdSpeechSegment> = withContext(Dispatchers.IO) {
+    suspend fun transcribe(
+        source: FileDescriptor,
+        modelDir: File,
+        onProgress: (Int) -> Unit = {},
+    ): List<AdSpeechSegment> = withContext(Dispatchers.IO) {
         require(modelDir.isDirectory) { "Vosk model directory is unavailable" }
 
         val output = mutableListOf<AdSpeechSegment>()
         Model(modelDir.absolutePath).use { model ->
             Recognizer(model, TARGET_SAMPLE_RATE.toFloat()).use { recognizer ->
                 recognizer.setWords(true)
-                decode(source, recognizer, output)
+                decode(source, recognizer, output, onProgress)
             }
         }
+        onProgress(100)
         output
             .filter { it.endMs > it.startMs && it.text.isNotBlank() }
             .sortedBy { it.startMs }
@@ -44,6 +49,7 @@ object DownloadedAudioTranscriber {
         source: FileDescriptor,
         recognizer: Recognizer,
         output: MutableList<AdSpeechSegment>,
+        onProgress: (Int) -> Unit,
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -54,6 +60,11 @@ object DownloadedAudioTranscriber {
             } ?: error("No decodable audio track")
             extractor.selectTrack(trackIndex)
             val inputFormat = extractor.getTrackFormat(trackIndex)
+            val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                inputFormat.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                0L
+            }
             val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(inputFormat, null, null, 0)
@@ -62,6 +73,7 @@ object DownloadedAudioTranscriber {
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
+            var lastProgress = -1
             var decodedSampleRate = inputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, TARGET_SAMPLE_RATE)
             var decodedChannels = inputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -82,6 +94,13 @@ object DownloadedAudioTranscriber {
                         } else {
                             val sampleTimeUs = extractor.sampleTime
                             codec.queueInputBuffer(inputIndex, 0, sampleSize, sampleTimeUs, 0)
+                            if (durationUs > 0L && sampleTimeUs >= 0L) {
+                                val percent = ((sampleTimeUs * 100L) / durationUs).toInt().coerceIn(0, 99)
+                                if (percent != lastProgress) {
+                                    lastProgress = percent
+                                    onProgress(percent)
+                                }
+                            }
                             extractor.advance()
                         }
                     }
@@ -149,8 +168,8 @@ object DownloadedAudioTranscriber {
                 else -> error("Unsupported decoded PCM format")
             }
             val frames = input.remaining() / (channels * bytesPerSample)
-            val capacity = ((frames.toLong() * TARGET_SAMPLE_RATE + sampleRate - 1) / sampleRate).toInt()
-            val output = ShortArray(capacity)
+            val capacity = ((frames.toLong() * TARGET_SAMPLE_RATE + sampleRate - 1) / sampleRate).toInt() + 2
+            var output = ShortArray(capacity)
             input.order(ByteOrder.nativeOrder())
             var count = 0
             repeat(frames) {
@@ -167,6 +186,9 @@ object DownloadedAudioTranscriber {
                 if (left != null) {
                     while (phase < TARGET_SAMPLE_RATE) {
                         val interpolated = left + (current - left) * phase / TARGET_SAMPLE_RATE
+                        if (count >= output.size) {
+                            output = output.copyOf(output.size * 2)
+                        }
                         output[count++] = (interpolated * Short.MAX_VALUE).toInt().toShort()
                         phase += sampleRate
                     }
@@ -174,7 +196,7 @@ object DownloadedAudioTranscriber {
                 }
                 previous = current
             }
-            return if (count == capacity) output else output.copyOf(count)
+            return if (count == output.size) output else output.copyOf(count)
         }
     }
 

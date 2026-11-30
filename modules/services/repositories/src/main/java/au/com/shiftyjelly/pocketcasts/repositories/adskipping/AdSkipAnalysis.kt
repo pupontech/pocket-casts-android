@@ -15,9 +15,11 @@ import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 
 @Singleton
 class AdSkipAnalysis @Inject constructor(
@@ -26,18 +28,40 @@ class AdSkipAnalysis @Inject constructor(
 ) {
     private val mutex = Mutex()
 
-    suspend fun intervals(file: File): List<AdSkipInterval> = withContext(Dispatchers.IO) {
+    val modelState: StateFlow<EnglishAdSpeechModel.State> = model.state
+
+    suspend fun intervals(
+        file: File,
+        onProgress: (Int) -> Unit = {},
+    ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
         mutex.withLock {
             // Downloads can be replaced while queued. Hash and decode the same open inode.
             file.inputStream().use { source ->
                 val opened = Os.fstat(source.fd)
-                val cache = File(context.cacheDir, "ad-skip-v1")
+                val cache = File(context.cacheDir, CACHE_DIR_NAME)
                 val entry = File(cache, source.digest())
                 val cached = readIntervals(entry)
                 val intervals = cached ?: run {
                     Os.lseek(source.fd, 0L, OsConstants.SEEK_SET)
-                    val transcript = DownloadedAudioTranscriber.transcribe(source.fd, model.directory())
-                    AdDetector.detect(transcript)
+                    val modelDir = model.directory()
+                    val transcript = DownloadedAudioTranscriber.transcribe(source.fd, modelDir, onProgress)
+                    val detected = AdDetector.detect(transcript)
+                    Timber.i(
+                        "AdSkipAnalysis: transcribed %s (%d words) -> %d interval(s): %s",
+                        file.name,
+                        transcript.size,
+                        detected.size,
+                        detected.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
+                    )
+                    detected
+                }
+                if (cached != null) {
+                    Timber.i(
+                        "AdSkipAnalysis: cache hit for %s -> %d interval(s): %s",
+                        file.name,
+                        cached.size,
+                        cached.joinToString { "${it.startMs}..${it.endMs}ms(return=${it.hasReturnCue})" },
+                    )
                 }
                 val current = Os.stat(file.absolutePath)
                 if (current.st_ino != opened.st_ino || current.st_dev != opened.st_dev ||
@@ -49,6 +73,10 @@ class AdSkipAnalysis @Inject constructor(
                 intervals
             }
         }
+    }
+
+    private companion object {
+        const val CACHE_DIR_NAME = "ad-skip-v3"
     }
 
     private suspend fun InputStream.digest(): String {

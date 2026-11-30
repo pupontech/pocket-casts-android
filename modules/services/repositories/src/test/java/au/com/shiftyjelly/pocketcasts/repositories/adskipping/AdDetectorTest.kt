@@ -97,9 +97,53 @@ class AdDetectorTest {
     fun `does not join transcript fragments across a long discontinuity`() {
         val segments = listOf(
             AdSpeechSegment(1_000, 2_000, "Sponsored by Acme."),
-            AdSpeechSegment(8_000, 9_000, "Use the code ACME."),
+            AdSpeechSegment(12_000, 13_000, "Use the code ACME."),
         )
 
         assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `matches spoken vosk wording without punctuation or digits`() {
+        val segments = listOf(
+            AdSpeechSegment(10_000, 12_000, "this episode is brought to you by better help"),
+            AdSpeechSegment(12_100, 14_500, "head to better help dot com slash podcast"),
+            AdSpeechSegment(14_600, 16_000, "and get twenty percent off your first month"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(10_000, 16_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `matches npr style sponsor message with learn more cta`() {
+        val segments = listOf(
+            AdSpeechSegment(5_000, 7_500, "support for npr and the following message come from capital one"),
+            AdSpeechSegment(7_600, 11_000, "learn more at capital one dot com"),
+            AdSpeechSegment(11_100, 12_000, "terms apply"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(5_000, 12_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `matches midroll break promos ending with wherever you get your podcasts`() {
+        val segments = listOf(
+            AdSpeechSegment(71_000, 74_000, "there is more coming after the break"),
+            AdSpeechSegment(78_000, 95_000, "listen now to the sunday story on the npr app"),
+            AdSpeechSegment(98_000, 118_000, "listen to pop culture happy hour wherever you get your podcasts"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(71_000, 118_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `matches dynamically inserted commercial with multiple ctas and no sponsor intro`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 4_000, "feeling stressed lately try therapy online"),
+            AdSpeechSegment(4_100, 7_000, "visit better help dot com slash show"),
+            AdSpeechSegment(7_100, 10_000, "and use promo code save for twenty percent off"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(1_000, 10_000, hasReturnCue = false)), AdDetector.detect(segments))
     }
 }

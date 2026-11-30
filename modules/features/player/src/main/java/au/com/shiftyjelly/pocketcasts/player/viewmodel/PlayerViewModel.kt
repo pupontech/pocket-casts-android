@@ -527,6 +527,8 @@ class PlayerViewModel @Inject constructor(
 
     val suggestedAd = playbackManager.suggestedAd
 
+    val adSkipStatus = playbackManager.adSkipStatus
+
     fun skipSuggestedAd(interval: AdSkipInterval) = playbackManager.skipSuggestedAd(interval)
 
     fun onSkipForwardClick() {

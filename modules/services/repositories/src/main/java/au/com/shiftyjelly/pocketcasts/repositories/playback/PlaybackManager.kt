@@ -45,6 +45,8 @@ import au.com.shiftyjelly.pocketcasts.preferences.model.PlayOverNotificationSett
 import au.com.shiftyjelly.pocketcasts.repositories.R
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipAnalysis
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.repositories.bookmark.BookmarkManager
 import au.com.shiftyjelly.pocketcasts.repositories.chromecast.CastManager
 import au.com.shiftyjelly.pocketcasts.repositories.di.NotificationPermissionChecker
@@ -140,6 +142,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
@@ -266,6 +269,19 @@ open class PlaybackManager @Inject constructor(
     val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
         .map { it?.suggestion }
         .stateIn(applicationScope, SharingStarted.Eagerly, null)
+    val adSkipStatus: StateFlow<AdSkipUiStatus> = combine(adSkipState, adSkipAnalysis.modelState) { state, modelState ->
+        when {
+            state == null -> AdSkipUiStatus.Hidden
+            state.phase is AdSkipPhase.Scanning -> when (modelState) {
+                is EnglishAdSpeechModel.State.Downloading -> AdSkipUiStatus.DownloadingModel(modelState.progressPercent)
+                EnglishAdSpeechModel.State.Extracting -> AdSkipUiStatus.ExtractingModel
+                else -> AdSkipUiStatus.Scanning(state.phase.progressPercent)
+            }
+            state.phase is AdSkipPhase.Failed -> AdSkipUiStatus.Failed(state.phase.message)
+            state.suggestion != null -> AdSkipUiStatus.AdDetected(state.suggestion)
+            else -> AdSkipUiStatus.Ready(adCount = state.intervals.size, nextAdStartMs = state.nextAdStartMs)
+        }
+    }.stateIn(applicationScope, SharingStarted.Eagerly, AdSkipUiStatus.Hidden)
 
     private val lastPrefetchedEpisodeUuid = AtomicReference<String?>(null)
 
@@ -1222,6 +1238,7 @@ open class PlaybackManager @Inject constructor(
             }
 
             player?.seekToTimeMs(positionMs)
+            updateAdSkipPosition(episode, positionMs)
         }
 
         withContext(Dispatchers.Main) {
@@ -2482,6 +2499,17 @@ open class PlaybackManager @Inject constructor(
         }
     }
 
+    fun refreshAdSkipAnalysis() {
+        launch {
+            val episode = getCurrentEpisode()
+            if (episode == null) {
+                clearAdSkipAnalysis()
+            } else {
+                prepareAdSkipAnalysis(episode, castManager.isConnected())
+            }
+        }
+    }
+
     @Synchronized
     private fun prepareAdSkipAnalysis(episode: BaseEpisode, isCastConnected: Boolean) {
         val path = episode.downloadedFilePath
@@ -2501,37 +2529,113 @@ open class PlaybackManager @Inject constructor(
         }
         val currentPlayer = player ?: return
         val currentState = adSkipState.value
-        if (currentState?.matches(episode.uuid, resolvedPath, currentPlayer, file) == true) return
+        if (currentState?.matches(episode.uuid, resolvedPath, currentPlayer, file) == true &&
+            currentState.phase !is AdSkipPhase.Failed
+        ) {
+            return
+        }
 
         adSkipAnalysisJob?.cancel()
         val generation = adSkipGeneration.incrementAndGet()
         val pending = AdSkipState(
-            episode.uuid,
-            file.absolutePath,
-            currentPlayer,
-            file.length(),
-            file.lastModified(),
-            generation,
+            episodeUuid = episode.uuid,
+            filePath = file.absolutePath,
+            player = currentPlayer,
+            fileLength = file.length(),
+            fileLastModified = file.lastModified(),
+            generation = generation,
+            phase = AdSkipPhase.Scanning(0),
         )
         adSkipState.value = pending
         adSkipAnalysisJob = launch {
             try {
-                val intervals = adSkipAnalysis.intervals(file).filter { it.hasReturnCue && it.endMs > it.startMs }
+                val intervals = adSkipAnalysis.intervals(file) { percent ->
+                    val current = adSkipState.value
+                    if (current != null && current.generation == generation && current.phase is AdSkipPhase.Scanning) {
+                        adSkipState.compareAndSet(current, current.copy(phase = AdSkipPhase.Scanning(percent)))
+                    }
+                }.filter { it.endMs > it.startMs }
+                val latest = adSkipState.value
                 if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) &&
-                    pending.matches(getCurrentEpisode()?.uuid, player?.filePath, player, file)
+                    latest != null &&
+                    latest.generation == generation &&
+                    latest.matches(getCurrentEpisode()?.uuid, player?.filePath, player, file)
                 ) {
-                    adSkipState.compareAndSet(pending, pending.copy(intervals = intervals))
+                    val positionMs = player?.getCurrentPositionMs()?.toLong() ?: -1L
+                    val canSuggest = !isSleepAfterEpisodeEnabled() && !isSleepAfterChapterEnabled()
+                    val suggestion = if (canSuggest && positionMs >= 0L) {
+                        intervals.firstOrNull { positionMs in it.startMs until it.endMs }
+                    } else {
+                        null
+                    }
+                    val nextAdStartMs = if (positionMs >= 0L) {
+                        intervals.firstOrNull { it.startMs > positionMs }?.startMs
+                    } else {
+                        intervals.firstOrNull()?.startMs
+                    }
+                    adSkipState.compareAndSet(
+                        latest,
+                        latest.copy(
+                            phase = AdSkipPhase.Ready,
+                            intervals = intervals,
+                            suggestion = suggestion,
+                            nextAdStartMs = nextAdStartMs,
+                        ),
+                    )
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 // Offline model/native failures must never prevent normal playback.
                 Timber.w(error, "Downloaded ad analysis failed; continuing playback without skips")
-                if (adSkipGeneration.get() == generation) clearAdSkipAnalysis()
+                val current = adSkipState.value
+                if (current != null && current.generation == generation) {
+                    adSkipState.compareAndSet(
+                        current,
+                        current.copy(phase = AdSkipPhase.Failed(error.message ?: error.javaClass.simpleName)),
+                    )
+                }
             } catch (error: LinkageError) {
                 Timber.w(error, "Downloaded ad analysis native code unavailable; continuing playback without skips")
-                if (adSkipGeneration.get() == generation) clearAdSkipAnalysis()
+                val current = adSkipState.value
+                if (current != null && current.generation == generation) {
+                    adSkipState.compareAndSet(
+                        current,
+                        current.copy(phase = AdSkipPhase.Failed(error.message ?: error.javaClass.simpleName)),
+                    )
+                }
             }
+        }
+    }
+
+    private suspend fun updateAdSkipPosition(episode: BaseEpisode?, positionMs: Int) {
+        val adSkipEnabled = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)
+        if (!adSkipEnabled) {
+            clearAdSkipAnalysis()
+            return
+        }
+        if (episode == null || positionMs < 0) return
+        val state = adSkipState.value
+        if (state == null) {
+            prepareAdSkipAnalysis(episode, castManager.isConnected())
+            return
+        }
+        if (state.phase !is AdSkipPhase.Ready) return
+        val path = episode.downloadedFilePath
+        val matches = path != null && state.matches(episode.uuid, player?.filePath, player, File(path))
+        val pos = positionMs.toLong()
+        val suggestion = if (matches && !isSleepAfterEpisodeEnabled() && !isSleepAfterChapterEnabled()) {
+            state.intervals.firstOrNull { pos in it.startMs until it.endMs }
+        } else {
+            null
+        }
+        val nextAdStartMs = if (matches) {
+            state.intervals.firstOrNull { it.startMs > pos }?.startMs
+        } else {
+            null
+        }
+        if (suggestion !== state.suggestion || nextAdStartMs != state.nextAdStartMs) {
+            adSkipState.compareAndSet(state, state.copy(suggestion = suggestion, nextAdStartMs = nextAdStartMs))
         }
     }
 
@@ -2558,7 +2662,7 @@ open class PlaybackManager @Inject constructor(
                 displayedState.player === player && File(path).length() == displayedState.fileLength &&
                 File(path).lastModified() == displayedState.fileLastModified &&
                 displayedState.filePath == player.filePath && displayedState.intervals.any { it === interval } &&
-                displayedState.suggestion === interval && interval.hasReturnCue &&
+                displayedState.suggestion === interval &&
                 positionMs.toLong() in interval.startMs until interval.endMs
             if (isCurrentSource && adSkipState.compareAndSet(displayedState, displayedState.copy(suggestion = null))) {
                 cancelPendingChapterSeek()
@@ -2875,19 +2979,7 @@ open class PlaybackManager @Inject constructor(
             return
         }
 
-        val state = adSkipState.value
-        if (state != null) {
-            val path = episode.downloadedFilePath
-            val matches = path != null && state.matches(episode.uuid, player?.filePath, player, File(path))
-            val suggestion = if (adSkipEnabled && matches && !isSleepAfterEpisodeEnabled() && !isSleepAfterChapterEnabled()) {
-                state.intervals.firstOrNull { positionMs.toLong() in it.startMs until it.endMs }
-            } else {
-                null
-            }
-            if (suggestion !== state.suggestion) {
-                adSkipState.compareAndSet(state, state.copy(suggestion = suggestion))
-            }
-        }
+        updateAdSkipPosition(episode, positionMs)
 
         val durationMs = player?.durationMs()
         @Suppress("KotlinConstantConditions") // This is a false positive
@@ -3325,6 +3417,12 @@ internal data class PrefetchRequest(
     val networkConstraint: NetworkType,
 )
 
+private sealed interface AdSkipPhase {
+    data class Scanning(val progressPercent: Int) : AdSkipPhase
+    data object Ready : AdSkipPhase
+    data class Failed(val message: String) : AdSkipPhase
+}
+
 private data class AdSkipState(
     val episodeUuid: String,
     val filePath: String,
@@ -3332,8 +3430,10 @@ private data class AdSkipState(
     val fileLength: Long,
     val fileLastModified: Long,
     val generation: Long,
+    val phase: AdSkipPhase = AdSkipPhase.Scanning(0),
     val intervals: List<AdSkipInterval> = emptyList(),
     val suggestion: AdSkipInterval? = null,
+    val nextAdStartMs: Long? = null,
 ) {
     fun matches(episodeUuid: String?, filePath: String?, player: Player?, file: File): Boolean = this.episodeUuid == episodeUuid && this.filePath == filePath && this.player === player &&
         fileLength == file.length() && fileLastModified == file.lastModified()
