@@ -29,6 +29,18 @@ The Play entries describe user-facing behavior. The GitHub links pin the inspect
 
 ## Playback contract
 
+### Pocket Casts accounts and sync
+
+Use the existing phone `debugProd` variant for personal use with a production account. The root Gradle configuration gives it the production API base URL (`https://api.pocketcasts.com`) and a `.debug` application ID suffix, so it can coexist with the Play Store app. The fork has its own app storage and asks the listener to sign in on first use. Plain `debug` targets staging and shares the fork's debug package ID.
+
+Use the upstream email/password account screen, mobile login request, token refresh and sync services. Google sign-in has an additional configuration dependency: the phone UI checks the Google server client ID, which defaults to empty in the public build configuration. Treat email/password as the initial acceptance path for an account with those credentials.
+
+Keep the detector independent of account state. Store audio analysis and skip markers locally. After a skip, let ordinary playback sync publish the position on the original episode timeline so another Pocket Casts client resumes at the same passage.
+
+For device acceptance, sign in with an existing production account, verify a known subscription appears, play past a marked break, sync and confirm the position in another signed-in Pocket Casts client. Restart the fork and check session persistence. These are pending runtime checks.
+
+### Automatic playback decisions
+
 `PlaybackManager.onChaptersAvailable` currently observes position and issues chapter skips. Move its automatic chapter decision and the new ad decision behind one serialized playback decision point. Feed it the active source generation, playing state, position, seek origin, selected chapters, sleep boundary and cached intervals. Observe Room once per source change and keep ordered intervals in memory. On each tick:
 
 - Let existing explicit chapter, end-of-episode and sleep actions take precedence. Defer an ad seek crossing an active sleep boundary. Re-evaluate after an existing action settles.
