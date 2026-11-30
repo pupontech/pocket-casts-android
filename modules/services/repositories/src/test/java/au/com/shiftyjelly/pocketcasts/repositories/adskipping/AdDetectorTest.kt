@@ -146,4 +146,14 @@ class AdDetectorTest {
 
         assertEquals(listOf(AdSkipInterval(1_000, 10_000, hasReturnCue = false)), AdDetector.detect(segments))
     }
+
+    @Test
+    fun `matches weighted multi-signal host read without formal sponsored by phrase`() {
+        val segments = listOf(
+            AdSpeechSegment(20_000, 23_000, "our friends at linear make issue tracking effortless"),
+            AdSpeechSegment(23_100, 26_000, "check out linear dot app for a free trial"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(20_000, 26_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
 }

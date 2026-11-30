@@ -531,6 +531,8 @@ class PlayerViewModel @Inject constructor(
 
     fun skipSuggestedAd(interval: AdSkipInterval) = playbackManager.skipSuggestedAd(interval)
 
+    fun undoAutoSkippedAd() = playbackManager.undoAutoSkippedAd()
+
     fun onSkipForwardClick() {
         playbackManager.skipForward(sourceView = source, jumpAmountSeconds = settings.skipForwardInSecs.value)
     }

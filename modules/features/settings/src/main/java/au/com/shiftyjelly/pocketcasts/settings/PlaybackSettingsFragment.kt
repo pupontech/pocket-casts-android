@@ -440,6 +440,19 @@ class PlaybackSettingsFragment : BaseFragment() {
                             )
                         }
 
+                        SettingsItems.SETTINGS_LOCAL_AD_AUTO_SKIP -> {
+                            var isAutoSkipEnabled by remember {
+                                mutableStateOf(FeatureFlag.isEnabled(Feature.LOCAL_AD_AUTO_SKIP))
+                            }
+                            LocalAdAutoSkip(
+                                saved = isAutoSkipEnabled,
+                                onSave = { enabled ->
+                                    isAutoSkipEnabled = enabled
+                                    FeatureFlag.setEnabled(Feature.LOCAL_AD_AUTO_SKIP, enabled)
+                                },
+                            )
+                        }
+
                         SettingsItems.SETTINGS_LOCAL_AD_SKIPPING_MODEL -> {
                             val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
                             LocalAdSkippingModelStatus(
@@ -791,6 +804,18 @@ class PlaybackSettingsFragment : BaseFragment() {
     )
 
     @Composable
+    private fun LocalAdAutoSkip(
+        saved: Boolean,
+        onSave: (Boolean) -> Unit,
+    ) = SettingRow(
+        primaryText = stringResource(LR.string.settings_local_ad_auto_skip_title),
+        secondaryText = stringResource(LR.string.settings_local_ad_auto_skip_summary),
+        toggle = SettingRowToggle.Switch(checked = saved),
+        modifier = Modifier.toggleable(value = saved, role = Role.Switch) { onSave(!saved) },
+        indent = false,
+    )
+
+    @Composable
     private fun LocalAdSkippingModelStatus(
         state: EnglishAdSpeechModel.State,
         onDownloadClick: () -> Unit,
@@ -868,6 +893,7 @@ class PlaybackSettingsFragment : BaseFragment() {
 private enum class SettingsItems {
     SETTINGS_HEADER_AD_SKIPPING,
     SETTINGS_LOCAL_AD_SKIPPING,
+    SETTINGS_LOCAL_AD_AUTO_SKIP,
     SETTINGS_LOCAL_AD_SKIPPING_MODEL,
     SETTINGS_HEADER_DEFAULTS,
     SETTINGS_ROW_ACTION,

@@ -3,11 +3,11 @@ package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 
-/** Identifies chapters explicitly labeled as sponsors or ads so playback can skip them via chapters. */
+/** Identifies chapters and show-notes timestamps labeled as sponsors or ads so playback can skip them. */
 object SponsorChapterDetector {
     private val labeledChapterPattern = Regex(
-        "^\\s*(?:[\\[\\(]\\s*(sponsors?|sponsored|ads?|adverts?|advertisements?|commercials?|paid\\s+promo(tion)?)\\s*[\\]\\)](\\s+.*|\\s*[:\\-–—|].*)?|" +
-            "(sponsors?|sponsored|ads?|adverts?|advertisements?|commercials?|paid\\s+promo(tion)?)\\s*([:\\-–—|].*)?)$",
+        "^\\s*(?:[\\[\\(]\\s*(sponsors?|sponsored|ads?|adverts?|advertisements?|commercials?|promos?|paid\\s+promo(tion)?|mid-?roll|pre-?roll|post-?roll)\\s*[\\]\\)](\\s+.*|\\s*[:\\-–—|].*)?|" +
+            "(sponsors?|sponsored|ads?|adverts?|advertisements?|commercials?|promos?|paid\\s+promo(tion)?|mid-?roll|pre-?roll|post-?roll)(\\s*#?\\d+)?\\s*([:\\-–—|].*)?)$",
         RegexOption.IGNORE_CASE,
     )
 
@@ -15,12 +15,23 @@ object SponsorChapterDetector {
         "\\b(sponsor\\s+(break|read|segment|message|spot|mention|roll|block)s?|" +
             "sponsored\\s+(by|segment|content|read|message|break)|" +
             "(our|today'?s|show|episode)\\s+sponsors?|" +
+            "thank(s|\\s+you)\\s+to\\s+(our\\s+)?sponsors?|" +
             "ad\\s+(break|read|segment|spot|roll|block)s?|" +
             "commercial\\s+breaks?|" +
-            "(pre|mid|post)[-\\s]?roll\\s+(ads?|sponsors?)|" +
+            "(pre|mid|post)[-\\s]?roll\\s+(ads?|sponsors?)?|" +
             "brought\\s+to\\s+you\\s+by|" +
+            "message\\s+from\\s+our\\s+sponsors?|" +
             "paid\\s+promo(tion)?)\\b",
         RegexOption.IGNORE_CASE,
+    )
+
+    private val htmlBreakPattern = Regex("<(br|p|div|li|tr|h[1-6])\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val htmlTagPattern = Regex("<[^>]+>")
+    private val timestampLinePattern = Regex(
+        "^\\s*(?:[-•*]\\s*)?[\\[\\(]?(\\d{1,2}:\\d{2}(?::\\d{2})?)[\\]\\)]?\\s*[-–—:|]?\\s*(.+?)\\s*$",
+    )
+    private val trailingTimestampLinePattern = Regex(
+        "^\\s*(?:[-•*]\\s*)?(.+?)\\s*[-–—:|]?\\s*[\\[\\(]?(\\d{1,2}:\\d{2}(?::\\d{2})?)[\\]\\)]?\\s*$",
     )
 
     fun isSponsorChapter(title: String): Boolean {
@@ -51,5 +62,79 @@ object SponsorChapterDetector {
             items = updated,
             hasHiddenGeneratedChapters = chapters.hasHiddenGeneratedChapters,
         ) to sponsorIndices.size
+    }
+
+    /**
+     * Parses show-notes timestamps (like Podcast Addict's timestamp chapters) and extracts sponsor intervals.
+     * Never returns intervals covering the entire episode.
+     */
+    fun extractSponsorIntervalsFromShowNotes(
+        showNotesHtml: String,
+        episodeDurationMs: Long,
+    ): List<AdSkipInterval> {
+        if (showNotesHtml.isBlank()) return emptyList()
+        val plain = showNotesHtml
+            .replace(htmlBreakPattern, "\n")
+            .replace(htmlTagPattern, " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+
+        val entries = mutableListOf<Pair<Long, String>>()
+        for (rawLine in plain.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.length < 5) continue
+            val match = timestampLinePattern.matchEntire(line)
+            if (match != null) {
+                val timeMs = parseTimestampMs(match.groupValues[1]) ?: continue
+                val title = match.groupValues[2].trim()
+                if (title.isNotEmpty()) entries += timeMs to title
+                continue
+            }
+            val trailing = trailingTimestampLinePattern.matchEntire(line)
+            if (trailing != null) {
+                val timeMs = parseTimestampMs(trailing.groupValues[2]) ?: continue
+                val title = trailing.groupValues[1].trim()
+                if (title.isNotEmpty() && !title.any { it.isDigit() && title.length < 4 }) {
+                    entries += timeMs to title
+                }
+            }
+        }
+        val ordered = entries
+            .distinctBy { it.first }
+            .sortedBy { it.first }
+        if (ordered.size < 2) return emptyList()
+
+        val sponsorIntervals = mutableListOf<AdSkipInterval>()
+        for (index in ordered.indices) {
+            val (startMs, title) = ordered[index]
+            if (!isSponsorChapter(title)) continue
+            val nextStartMs = ordered.getOrNull(index + 1)?.first ?: episodeDurationMs
+            val endMs = if (nextStartMs > startMs) nextStartMs else continue
+            if (endMs - startMs <= 10 * 60 * 1000L) {
+                sponsorIntervals += AdSkipInterval(startMs, endMs, hasReturnCue = true)
+            }
+        }
+        if (sponsorIntervals.size == ordered.size) return emptyList()
+        return sponsorIntervals
+    }
+
+    private fun parseTimestampMs(text: String): Long? {
+        val parts = text.split(':').map { it.toLongOrNull() ?: return null }
+        val seconds = when (parts.size) {
+            2 -> {
+                val (m, s) = parts
+                if (s >= 60) return null
+                m * 60 + s
+            }
+            3 -> {
+                val (h, m, s) = parts
+                if (m >= 60 || s >= 60) return null
+                h * 3600 + m * 60 + s
+            }
+            else -> return null
+        }
+        return seconds * 1000L
     }
 }

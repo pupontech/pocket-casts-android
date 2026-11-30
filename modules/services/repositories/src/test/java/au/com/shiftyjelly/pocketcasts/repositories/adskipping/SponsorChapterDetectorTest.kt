@@ -83,4 +83,28 @@ class SponsorChapterDetectorTest {
         assertEquals(0, count)
         assertEquals(listOf(true, true), updated.map { it.selected })
     }
+
+    @Test
+    fun `extracts sponsor intervals from show notes timestamps`() {
+        val html = """
+            <p>00:00 Intro</p>
+            <p>05:30 Sponsor: BetterHelp</p>
+            <p>07:00 Deep Dive</p>
+            <p>[22:15] Ad Break</p>
+            <p>[23:45] Wrap Up</p>
+        """.trimIndent()
+
+        val intervals = SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
+            showNotesHtml = html,
+            episodeDurationMs = 30 * 60 * 1000L,
+        )
+
+        assertEquals(
+            listOf(
+                AdSkipInterval(330_000L, 420_000L, hasReturnCue = true),
+                AdSkipInterval(1_335_000L, 1_425_000L, hasReturnCue = true),
+            ),
+            intervals,
+        )
+    }
 }

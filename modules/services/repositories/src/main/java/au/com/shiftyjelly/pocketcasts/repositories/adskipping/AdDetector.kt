@@ -14,77 +14,120 @@ data class AdSkipInterval(
     val hasReturnCue: Boolean,
 )
 
-/** Live player-facing status for on-device ad skipping on the active downloaded episode. */
+/** Live player-facing status for on-device ad skipping on the active episode. */
 sealed interface AdSkipUiStatus {
     data object Hidden : AdSkipUiStatus
     data class DownloadingModel(val progressPercent: Int) : AdSkipUiStatus
     data object ExtractingModel : AdSkipUiStatus
-    data class Scanning(val progressPercent: Int) : AdSkipUiStatus
+    data class Scanning(val progressPercent: Int, val detectedSoFar: Int = 0) : AdSkipUiStatus
     data class AdDetected(val interval: AdSkipInterval) : AdSkipUiStatus
+    data class AutoSkipped(val skippedFromMs: Long, val interval: AdSkipInterval) : AdSkipUiStatus
     data class SkippingSponsorChapters(val count: Int) : AdSkipUiStatus
     data class Ready(val adCount: Int, val nextAdStartMs: Long?) : AdSkipUiStatus
     data class Failed(val message: String) : AdSkipUiStatus
 }
 
-/** Conservative, offline sponsor-read detector. It uses transcript wording only; it does not skip audio. */
+/** Hybrid offline sponsor-read detector combining phrase matching and weighted multi-signal scoring. */
 object AdDetector {
     private const val MAX_AD_DURATION_MS = 3 * 60 * 1000L
     private const val MAX_SPONSOR_TO_CTA_MS = 120 * 1000L
     private const val MAX_WORD_GAP_MS = 8_000L
     private const val TRAILING_PAUSE_BOUNDARY_MS = 1_000L
     private const val MAX_TRAILING_AFTER_CTA_MS = 4_000L
-    private const val MULTI_CTA_WINDOW_MS = 35_000L
-    private const val MULTI_CTA_LOOKBACK_MS = 40_000L
-    private const val LEADING_PAUSE_BOUNDARY_MS = 2_000L
+    private const val MULTI_CTA_WINDOW_MS = 45_000L
+    private const val MULTI_CTA_LOOKBACK_MS = 35_000L
+    private const val LEADING_PAUSE_BOUNDARY_MS = 1_800L
+    private const val MERGE_GAP_MS = 8_000L
+    private const val WINDOW_SCORE_THRESHOLD = 6
+
+    private enum class SignalCategory {
+        SPONSOR_INTRO,
+        DOMAIN_URL,
+        PROMO_OFFER,
+        CTA_ACTION,
+    }
+
+    private data class SignalHit(
+        val category: SignalCategory,
+        val weight: Int,
+        val startSeg: Int,
+        val endSeg: Int,
+        val startMs: Long,
+        val endMs: Long,
+    )
 
     private val sponsorPattern = Regex(
         "\\b(sponsored by|thanks to (our )?sponsors?|" +
-            "thanks to [a-z0-9' -]{1,40} for (sponsoring|supporting)|" +
-            "brought to you (in part )?by|" +
+            "thanks to [a-z0-9' -]{1,40} for (sponsoring|supporting|making)|" +
+            "brought to you (today |in part )?by|" +
             "(a |quick )?word from (our|today'?s) sponsors?|" +
-            "this (episode|show|podcast|message) is (sponsored|brought to you|supported|made possible) by|" +
+            "this (episode|show|podcast|message) is (sponsored|brought to you|supported|made possible|presented) by|" +
+            "(today'?s|our) (episode|show|podcast) is (sponsored|brought to you|supported|made possible|presented) by|" +
+            "(we'?re|we are) (sponsored|supported|partnering|teaming up) (by|with)|" +
             "support for ([a-z0-9' -]{1,45} )?(comes?|is) from|" +
             "(the following|this) message (comes?|is brought to you) from|" +
             "(the following|this) message is brought to you by|" +
             "messages? from our sponsors?|" +
+            "our (partners|friends) (at|over at)|" +
+            "take a (quick )?break (to|for)|" +
             "more coming after (the|a quick|this) break|" +
             "right after (the|a quick|this) break|" +
             "(we'?ll|we will) be right back|" +
+            "quick (ad|commercial) break|" +
             "supported by|made possible by|today'?s sponsors?)\\b",
         RegexOption.IGNORE_CASE,
     )
+    private val domainPattern = Regex(
+        "\\b([a-z0-9-]+ dot (com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "dot (com|net|org|io|co|fm|ai|app|tv) slash\\b|" +
+            "(https?://)?(www\\.)?[a-z0-9-]+\\.(com|net|org|io|co|fm|ai|gov|edu|app|tv)(/[a-z0-9_-]+)?\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val promoOfferPattern = Regex(
+        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?code\\b|" +
+            "(promo|offer|discount|coupon|referral) code\\b|" +
+            "get (\\d+%|\\$?\\d+ off)\\b|" +
+            "(percent|dollars|bucks) off\\b|" +
+            "free (trial|shipping|delivery|month|sample)\\b|" +
+            "(days|weeks|months) free\\b|" +
+            "first (month|order|box|purchase) (free|off)\\b|" +
+            "money back guarantee\\b|risk free\\b|cancel anytime\\b|" +
+            "(special|exclusive|limited time) offer\\b|save up to\\b)",
+        RegexOption.IGNORE_CASE,
+    )
     private val ctaPattern = Regex(
-        "\\b((use|enter|mention) (the )?(promo |offer |discount )?code\\b|" +
-            "offer code\\b|" +
+        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?code\\b|" +
+            "(promo|offer|discount|coupon|referral) code\\b|" +
             "(visit|go to|head to|head over to|check out|learn more at|find out more at|sign up at|get started at|more at|available at) " +
-            "([a-z0-9-]+ ){1,4}dot (com|net|org|io|co|fm|ai|gov|edu)\\b|" +
-            "(visit|go to|head to|check out|learn more at) (https?://)?(www\\.)?[a-z0-9-]+\\.(com|net|org|io|co|fm|ai|gov|edu)\\b|" +
-            "dot (com|net|org|io|co|fm|ai) slash\\b|" +
+            "([a-z0-9-]+ ){1,4}dot (com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "(visit|go to|head to|check out|learn more at) (https?://)?(www\\.)?[a-z0-9-]+\\.(com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "dot (com|net|org|io|co|fm|ai|app|tv) slash\\b|" +
             "get (\\d+%|\\$?\\d+ off)\\b|" +
             "(percent|dollars|bucks) off\\b|" +
             "download (the )?([a-z0-9-]+ )?app\\b|" +
             "on the [a-z0-9-]+ app\\b|" +
+            "(app store|google play)\\b|" +
             "wherever you (get|listen to) (your )?podcasts?\\b|" +
-            "free trial\\b|terms (and conditions )?apply\\b|" +
-            "link in the (show )?notes\\b|at checkout\\b|" +
-            "money back guarantee\\b|sign up today\\b|learn more (at|today)\\b|" +
+            "free (trial|shipping)\\b|terms (and conditions )?apply\\b|" +
+            "link in the (show )?notes\\b|episode description\\b|at checkout\\b|" +
+            "money back guarantee\\b|risk free\\b|cancel anytime\\b|" +
+            "sign up today\\b|get started today\\b|learn more (at|today)\\b|" +
             "find out more\\b)",
         RegexOption.IGNORE_CASE,
     )
-    private val strongCommercialCtaPattern = Regex(
-        "\\b((use|enter|mention) (the )?(promo |offer |discount )?code\\b|" +
-            "offer code\\b|" +
-            "(visit|go to|head to|head over to|check out|learn more at|find out more at|sign up at|get started at) " +
-            "([a-z0-9-]+ ){1,4}dot (com|net|org|io|co|fm|ai|gov|edu)\\b|" +
-            "dot (com|net|org|io|co|fm|ai) slash\\b|" +
-            "get (\\d+%|\\$?\\d+ off)\\b|" +
-            "(percent|dollars|bucks) off\\b|" +
-            "free trial\\b|terms (and conditions )?apply\\b|" +
-            "money back guarantee\\b|at checkout\\b)",
+    private val actionCtaOnlyPattern = Regex(
+        "\\b(download (the )?([a-z0-9-]+ )?app\\b|" +
+            "on the [a-z0-9-]+ app\\b|" +
+            "(app store|google play)\\b|" +
+            "wherever you (get|listen to) (your )?podcasts?\\b|" +
+            "terms (and conditions )?apply\\b|" +
+            "link in the (show )?notes\\b|episode description\\b|at checkout\\b|" +
+            "sign up today\\b|get started today\\b|learn more (at|today)\\b|" +
+            "find out more\\b)",
         RegexOption.IGNORE_CASE,
     )
     private val returnPattern = Regex(
-        "\\b(back to (the )?(show|episode|conversation|story)|back with (the )?(show|episode)|" +
+        "\\b(back to (the )?(show|episode|conversation|story|interview)|back with (the )?(show|episode)|" +
             "let('s| us) get back to|where were we|back to our discussion|" +
             "now,? back to|welcome back)\\b",
         RegexOption.IGNORE_CASE,
@@ -125,7 +168,6 @@ object AdDetector {
                 val returnTime = returnSegment?.let { segments[it].startMs }
                 val returnPrecedesCta = returnAnchor != null && returnAnchor.range.first < firstCta.range.first
 
-                // Collect any subsequent CTAs inside the same ad read before a return cue or next sponsor.
                 val nextSponsor = sponsorPattern.find(text, firstCta.range.last + 1)
                 val searchEndChar = listOfNotNull(returnAnchor?.range?.first, nextSponsor?.range?.first).minOrNull() ?: text.length
                 var lastCta = firstCta
@@ -170,34 +212,50 @@ object AdDetector {
             sponsor = sponsorPattern.find(text, sponsor.range.last + 1)
         }
 
-        // Catch dynamically inserted commercials without a "sponsored by" intro when 2+ strong CTAs cluster together.
-        val commercialMatches = strongCommercialCtaPattern.findAll(text).toList()
+        // Weighted multi-signal pass: catches ads without a formal "sponsored by" intro
+        // when at least 2 distinct commercial signal categories cluster in a 45s window (score >= 6),
+        // without bridging across a return-to-show cue.
+        val returnBoundariesMs = returnPattern.findAll(text)
+            .map { segments[segmentAt(segmentRanges, it.range.first)].startMs }
+            .toList()
+        val hits = collectSignalHits(text, segments, segmentRanges)
         var i = 0
-        while (i + 1 < commercialMatches.size) {
-            val first = commercialMatches[i]
-            val firstSeg = segmentAt(segmentRanges, first.range.first)
-            val firstTime = segments[firstSeg].startMs
+        while (i < hits.size) {
+            val anchor = hits[i]
+            val categories = mutableSetOf(anchor.category)
+            var score = anchor.weight
             var lastIdx = i
             var j = i + 1
-            while (j < commercialMatches.size) {
-                val cand = commercialMatches[j]
-                val candSeg = segmentAt(segmentRanges, cand.range.last)
-                val candEnd = segments[candSeg].endMs
-                if (candEnd - firstTime <= MULTI_CTA_WINDOW_MS) {
+            while (j < hits.size) {
+                val cand = hits[j]
+                val crossedReturn = returnBoundariesMs.any { it > anchor.startMs && it <= cand.startMs }
+                if (!crossedReturn && cand.endMs - anchor.startMs <= MULTI_CTA_WINDOW_MS) {
+                    // Only count each category at most twice so a repeated phrase cannot self-trigger.
+                    val catCount = (i..lastIdx).count { hits[it].category == cand.category }
+                    if (catCount < 2) {
+                        score += cand.weight
+                    }
+                    categories += cand.category
                     lastIdx = j
                     j++
                 } else {
                     break
                 }
             }
-            if (lastIdx > i) {
-                val lastMatch = commercialMatches[lastIdx]
-                val lastEndSeg = segmentAt(segmentRanges, lastMatch.range.last)
-                val startTime = lookbackToNaturalPause(segments, firstSeg)
-                val endTime = extendToNaturalPause(segments, lastEndSeg, startTime)
-                val alreadyCovered = results.any { firstTime in it.startMs..it.endMs || endTime in it.startMs..it.endMs }
+            if (score >= WINDOW_SCORE_THRESHOLD && categories.size >= 2) {
+                val lastHit = hits[lastIdx]
+                val returnAnchor = returnPattern.find(text, lastHit.startSeg.let { segmentRanges[it].first })
+                val returnTime = returnAnchor?.let { segments[segmentAt(segmentRanges, it.range.first)].startMs }
+                    ?.takeIf { it >= lastHit.endMs && it - anchor.startMs <= MAX_AD_DURATION_MS }
+                val startTime = if (anchor.category == SignalCategory.SPONSOR_INTRO) {
+                    anchor.startMs
+                } else {
+                    lookbackToNaturalPause(segments, anchor.startSeg)
+                }
+                val endTime = returnTime ?: extendToNaturalPause(segments, lastHit.endSeg, startTime)
+                val alreadyCovered = results.any { anchor.startMs in it.startMs..it.endMs || endTime in it.startMs..it.endMs }
                 if (!alreadyCovered && endTime > startTime && endTime - startTime <= MAX_AD_DURATION_MS) {
-                    results += AdSkipInterval(startTime, endTime, hasReturnCue = false)
+                    results += AdSkipInterval(startTime, endTime, hasReturnCue = returnTime != null)
                 }
                 i = lastIdx + 1
             } else {
@@ -205,6 +263,33 @@ object AdDetector {
             }
         }
         return results
+    }
+
+    private fun collectSignalHits(
+        text: String,
+        segments: List<AdSpeechSegment>,
+        segmentRanges: List<IntRange>,
+    ): List<SignalHit> {
+        val hits = mutableListOf<SignalHit>()
+        fun addMatches(regex: Regex, category: SignalCategory, weight: Int) {
+            for (match in regex.findAll(text)) {
+                val startSeg = segmentAt(segmentRanges, match.range.first)
+                val endSeg = segmentAt(segmentRanges, match.range.last)
+                hits += SignalHit(
+                    category = category,
+                    weight = weight,
+                    startSeg = startSeg,
+                    endSeg = endSeg,
+                    startMs = segments[startSeg].startMs,
+                    endMs = segments[endSeg].endMs,
+                )
+            }
+        }
+        addMatches(sponsorPattern, SignalCategory.SPONSOR_INTRO, weight = 3)
+        addMatches(domainPattern, SignalCategory.DOMAIN_URL, weight = 3)
+        addMatches(promoOfferPattern, SignalCategory.PROMO_OFFER, weight = 3)
+        addMatches(actionCtaOnlyPattern, SignalCategory.CTA_ACTION, weight = 2)
+        return hits.sortedBy(SignalHit::startMs)
     }
 
     private fun lookbackToNaturalPause(
@@ -261,7 +346,10 @@ object AdDetector {
         val merged = mutableListOf<AdSkipInterval>()
         for (interval in intervals) {
             val previous = merged.lastOrNull()
-            if (previous != null && interval.startMs <= previous.endMs) {
+            if (previous != null &&
+                interval.startMs <= previous.endMs + MERGE_GAP_MS &&
+                maxOf(previous.endMs, interval.endMs) - previous.startMs <= MAX_AD_DURATION_MS
+            ) {
                 merged[merged.lastIndex] = AdSkipInterval(
                     startMs = previous.startMs,
                     endMs = maxOf(previous.endMs, interval.endMs),

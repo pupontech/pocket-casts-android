@@ -99,6 +99,7 @@ fun PlayerControls(
             status = adSkipStatus,
             playerColors = playerColors,
             onSkipClick = { interval -> playerViewModel.skipSuggestedAd(interval) },
+            onUndoClick = { playerViewModel.undoAutoSkippedAd() },
         )
     }
 }
@@ -108,9 +109,28 @@ private fun AdSkipStatusBanner(
     status: AdSkipUiStatus,
     playerColors: PlayerColors,
     onSkipClick: (AdSkipInterval) -> Unit,
+    onUndoClick: () -> Unit,
 ) {
     when (status) {
         AdSkipUiStatus.Hidden -> Unit
+        is AdSkipUiStatus.AutoSkipped -> {
+            val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
+            TextButton(
+                onClick = onUndoClick,
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    backgroundColor = playerColors.contrast06.copy(alpha = 0.35f),
+                    contentColor = playerColors.contrast01,
+                ),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                TextH40(
+                    text = stringResource(LR.string.ad_skip_auto_skipped_undo, durationLabel),
+                    color = playerColors.contrast01,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+        }
         is AdSkipUiStatus.AdDetected -> {
             val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
             TextButton(
@@ -142,8 +162,13 @@ private fun AdSkipStatusBanner(
             )
         }
         is AdSkipUiStatus.Scanning -> {
+            val text = if (status.detectedSoFar > 0) {
+                stringResource(LR.string.ad_skip_scanning_progress_found, status.progressPercent, status.detectedSoFar)
+            } else {
+                stringResource(LR.string.ad_skip_scanning_progress, status.progressPercent)
+            }
             AdSkipStatusLabel(
-                text = stringResource(LR.string.ad_skip_scanning_progress, status.progressPercent),
+                text = text,
                 playerColors = playerColors,
             )
         }

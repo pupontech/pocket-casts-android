@@ -3097,9 +3097,11 @@
     <string name="device_approve_error_message">Please try again later.</string>
     <string name="skip_detected_ad">Skip detected ad</string>
     <string name="skip_detected_ad_with_duration">Skip detected ad (%1$s)</string>
+    <string name="ad_skip_auto_skipped_undo">Skipped ad (%1$s) · Undo</string>
     <string name="ad_skip_downloading_model">Downloading ad-skip model… %1$d%%</string>
     <string name="ad_skip_extracting_model">Preparing ad-skip model…</string>
     <string name="ad_skip_scanning_progress">Scanning for ads… %1$d%%</string>
+    <string name="ad_skip_scanning_progress_found">Scanning for ads… %1$d%% (%2$d found)</string>
     <string name="ad_skip_ready_next">%1$d ads detected · Next at %2$s</string>
     <string name="ad_skip_ready_next_one">1 ad detected · Next at %1$s</string>
     <string name="ad_skip_ready_count">%1$d ads detected</string>
@@ -3109,8 +3111,10 @@
     <string name="ad_skip_sponsor_chapters_many">Skipping %1$d sponsor chapters</string>
     <string name="ad_skip_failed">Ad scan unavailable: %1$s</string>
     <string name="settings_ad_skipping_header">Ad skipping</string>
-    <string name="settings_local_ad_skip_title">Suggest ad skips for downloads</string>
-    <string name="settings_local_ad_skip_summary">Analyzes downloaded English episodes on-device and shows a skip button during detected sponsor reads.</string>
+    <string name="settings_local_ad_skip_title">Skip ads automatically</string>
+    <string name="settings_local_ad_skip_summary">Skips sponsor chapters, scans transcripts on streams, and pre-scans downloaded English episodes on-device.</string>
+    <string name="settings_local_ad_auto_skip_title">Auto-skip detected ads</string>
+    <string name="settings_local_ad_auto_skip_summary">Jump past detected sponsor reads automatically with an Undo button. Turn off to only show a manual skip button.</string>
     <string name="settings_local_ad_skip_model_title">Speech recognition model</string>
     <string name="settings_local_ad_skip_model_not_downloaded">Not downloaded (41 MB). Tap to download.</string>
     <string name="settings_local_ad_skip_model_downloading">Downloading speech model… %1$d%%</string>

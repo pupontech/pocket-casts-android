@@ -23,21 +23,39 @@ object DownloadedAudioTranscriber {
     private const val INPUT_TIMEOUT_US = 10_000L
     private const val OUTPUT_TIMEOUT_US = 10_000L
     private const val MAX_OUTPUT_BUFFER_BYTES = 1_048_576
+    private const val PARTIAL_EMIT_INTERVAL_US = 45_000_000L
+
+    private val modelLock = Any()
+    private var cachedModelPath: String? = null
+    private var cachedModel: Model? = null
+
+    private fun obtainModel(modelDir: File): Model = synchronized(modelLock) {
+        val path = modelDir.absolutePath
+        val existing = cachedModel
+        if (existing != null && cachedModelPath == path) {
+            return existing
+        }
+        runCatching { existing?.close() }
+        val loaded = Model(path)
+        cachedModelPath = path
+        cachedModel = loaded
+        loaded
+    }
 
     /** [modelDir] must be an unpacked Vosk model directory provisioned by the app. */
     suspend fun transcribe(
         source: FileDescriptor,
         modelDir: File,
         onProgress: (Int) -> Unit = {},
+        onPartialSegments: (List<AdSpeechSegment>) -> Unit = {},
     ): List<AdSpeechSegment> = withContext(Dispatchers.IO) {
         require(modelDir.isDirectory) { "Vosk model directory is unavailable" }
 
         val output = mutableListOf<AdSpeechSegment>()
-        Model(modelDir.absolutePath).use { model ->
-            Recognizer(model, TARGET_SAMPLE_RATE.toFloat()).use { recognizer ->
-                recognizer.setWords(true)
-                decode(source, recognizer, output, onProgress)
-            }
+        val model = obtainModel(modelDir)
+        Recognizer(model, TARGET_SAMPLE_RATE.toFloat()).use { recognizer ->
+            recognizer.setWords(true)
+            decode(source, recognizer, output, onProgress, onPartialSegments)
         }
         onProgress(100)
         output
@@ -50,6 +68,7 @@ object DownloadedAudioTranscriber {
         recognizer: Recognizer,
         output: MutableList<AdSpeechSegment>,
         onProgress: (Int) -> Unit,
+        onPartialSegments: (List<AdSpeechSegment>) -> Unit,
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -74,6 +93,8 @@ object DownloadedAudioTranscriber {
             var inputEnded = false
             var outputEnded = false
             var lastProgress = -1
+            var nextPartialEmitUs = PARTIAL_EMIT_INTERVAL_US
+            var lastEmittedWordCount = 0
             var decodedSampleRate = inputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, TARGET_SAMPLE_RATE)
             var decodedChannels = inputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -129,6 +150,11 @@ object DownloadedAudioTranscriber {
                             if (pcm16.isNotEmpty() && recognizer.acceptWaveForm(pcm16, pcm16.size)) {
                                 appendWords(recognizer.result, output, firstOutputTimeUs / 1000L)
                             }
+                            if (info.presentationTimeUs >= nextPartialEmitUs && output.size > lastEmittedWordCount) {
+                                nextPartialEmitUs = info.presentationTimeUs + PARTIAL_EMIT_INTERVAL_US
+                                lastEmittedWordCount = output.size
+                                onPartialSegments(output.toList())
+                            }
                         }
                         outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         codec.releaseOutputBuffer(outputIndex, false)
@@ -143,15 +169,15 @@ object DownloadedAudioTranscriber {
         }
     }
 
-    /** Stateful linear resampler keeps its source phase across MediaCodec output buffers. */
+    /** Fast stateful mono resampler keeping source phase across MediaCodec output buffers. */
     private class MonoPcmResampler(
         private var channels: Int,
         private var sampleRate: Int,
         private var encoding: Int,
     ) {
-        // Fraction of a source frame, in units of 1 / TARGET_SAMPLE_RATE.
         private var phase = 0L
-        private var previous: Float? = null
+        private var previousSample = 0
+        private var hasPrevious = false
 
         fun configure(channels: Int, sampleRate: Int, encoding: Int) {
             require(channels > 0 && sampleRate > 0)
@@ -168,33 +194,64 @@ object DownloadedAudioTranscriber {
                 else -> error("Unsupported decoded PCM format")
             }
             val frames = input.remaining() / (channels * bytesPerSample)
+            if (frames <= 0) return ShortArray(0)
             val capacity = ((frames.toLong() * TARGET_SAMPLE_RATE + sampleRate - 1) / sampleRate).toInt() + 2
             var output = ShortArray(capacity)
             input.order(ByteOrder.nativeOrder())
             var count = 0
+
+            if (encoding == AudioFormat.ENCODING_PCM_16BIT) {
+                val shortBuf = input.asShortBuffer()
+                if (channels == 1 && sampleRate == TARGET_SAMPLE_RATE) {
+                    val direct = ShortArray(frames)
+                    shortBuf.get(direct)
+                    return direct
+                }
+                for (frame in 0 until frames) {
+                    val current = if (channels == 1) {
+                        shortBuf.get().toInt()
+                    } else if (channels == 2) {
+                        (shortBuf.get().toInt() + shortBuf.get().toInt()) shr 1
+                    } else {
+                        var sum = 0
+                        repeat(channels) { sum += shortBuf.get().toInt() }
+                        sum / channels
+                    }
+                    if (hasPrevious) {
+                        while (phase < TARGET_SAMPLE_RATE) {
+                            val interp = previousSample + (((current - previousSample) * phase) / TARGET_SAMPLE_RATE).toInt()
+                            if (count >= output.size) output = output.copyOf(output.size * 2)
+                            output[count++] = interp.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                            phase += sampleRate
+                        }
+                        phase -= TARGET_SAMPLE_RATE
+                    }
+                    previousSample = current
+                    hasPrevious = true
+                }
+                return if (count == output.size) output else output.copyOf(count)
+            }
+
             repeat(frames) {
                 var sum = 0f
                 repeat(channels) {
                     sum += when (encoding) {
                         AudioFormat.ENCODING_PCM_8BIT -> ((input.get().toInt() and 0xff) - 128) / 128f
-                        AudioFormat.ENCODING_PCM_FLOAT -> input.float
-                        else -> input.short / 32768f
+                        else -> input.float
                     }
                 }
-                val current = (sum / channels).coerceIn(-1f, 1f)
-                val left = previous
-                if (left != null) {
+                val current = ((sum / channels).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt()
+                if (hasPrevious) {
                     while (phase < TARGET_SAMPLE_RATE) {
-                        val interpolated = left + (current - left) * phase / TARGET_SAMPLE_RATE
-                        if (count >= output.size) {
-                            output = output.copyOf(output.size * 2)
-                        }
-                        output[count++] = (interpolated * Short.MAX_VALUE).toInt().toShort()
+                        val interp = previousSample + (((current - previousSample) * phase) / TARGET_SAMPLE_RATE).toInt()
+                        if (count >= output.size) output = output.copyOf(output.size * 2)
+                        output[count++] = interp.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                         phase += sampleRate
                     }
                     phase -= TARGET_SAMPLE_RATE
                 }
-                previous = current
+                previousSample = current
+                hasPrevious = true
             }
             return if (count == output.size) output else output.copyOf(count)
         }
