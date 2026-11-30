@@ -21,7 +21,16 @@ sealed interface AdSkipUiStatus {
     data object ExtractingModel : AdSkipUiStatus
     data class Scanning(val progressPercent: Int, val detectedSoFar: Int = 0) : AdSkipUiStatus
     data class AdDetected(val interval: AdSkipInterval) : AdSkipUiStatus
-    data class AutoSkipped(val skippedFromMs: Long, val interval: AdSkipInterval) : AdSkipUiStatus
+    data class AutoSkipped(
+        val skippedFromMs: Long,
+        val interval: AdSkipInterval,
+        val label: String? = null,
+    ) : AdSkipUiStatus
+    data class AutoSkippedChapter(
+        val skippedFromMs: Long,
+        val chapterTitle: String,
+        val chapterIndex: Int,
+    ) : AdSkipUiStatus
     data class SkippingSponsorChapters(val count: Int) : AdSkipUiStatus
     data class Ready(val adCount: Int, val nextAdStartMs: Long?) : AdSkipUiStatus
     data class Failed(val message: String) : AdSkipUiStatus
@@ -39,6 +48,10 @@ object AdDetector {
     private const val LEADING_PAUSE_BOUNDARY_MS = 1_800L
     private const val MERGE_GAP_MS = 8_000L
     private const val WINDOW_SCORE_THRESHOLD = 6
+
+    private const val TIGHT_LOOKBACK_MS = 12_000L
+    private const val END_SILENCE_SNAP_MS = 15_000L
+    private const val MIN_SILENCE_GAP_MS = 700L
 
     private enum class SignalCategory {
         SPONSOR_INTRO,
@@ -78,14 +91,14 @@ object AdDetector {
         RegexOption.IGNORE_CASE,
     )
     private val domainPattern = Regex(
-        "\\b([a-z0-9-]+ dot (com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
-            "dot (com|net|org|io|co|fm|ai|app|tv) slash\\b|" +
-            "(https?://)?(www\\.)?[a-z0-9-]+\\.(com|net|org|io|co|fm|ai|gov|edu|app|tv)(/[a-z0-9_-]+)?\\b)",
+        "\\b([a-z0-9-]+ dot (com|calm|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "dot (com|calm|net|org|io|co|fm|ai|app|tv) slash\\b|" +
+            "(https?://)?(www\\.)?[a-z0-9-]+\\.(com|calm|net|org|io|co|fm|ai|gov|edu|app|tv)(/[a-z0-9_-]+)?\\b)",
         RegexOption.IGNORE_CASE,
     )
     private val promoOfferPattern = Regex(
-        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?code\\b|" +
-            "(promo|offer|discount|coupon|referral) code\\b|" +
+        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?(code|cold)\\b|" +
+            "(promo|offer|discount|coupon|referral) (code|cold)\\b|" +
             "get (\\d+%|\\$?\\d+ off)\\b|" +
             "(percent|dollars|bucks) off\\b|" +
             "free (trial|shipping|delivery|month|sample)\\b|" +
@@ -96,12 +109,12 @@ object AdDetector {
         RegexOption.IGNORE_CASE,
     )
     private val ctaPattern = Regex(
-        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?code\\b|" +
-            "(promo|offer|discount|coupon|referral) code\\b|" +
+        "\\b((use|enter|mention|with|using) (the )?(promo |offer |discount |coupon |referral )?(code|cold)\\b|" +
+            "(promo|offer|discount|coupon|referral) (code|cold)\\b|" +
             "(visit|go to|head to|head over to|check out|learn more at|find out more at|sign up at|get started at|more at|available at) " +
-            "([a-z0-9-]+ ){1,4}dot (com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
-            "(visit|go to|head to|check out|learn more at) (https?://)?(www\\.)?[a-z0-9-]+\\.(com|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
-            "dot (com|net|org|io|co|fm|ai|app|tv) slash\\b|" +
+            "([a-z0-9-]+ ){1,4}dot (com|calm|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "(visit|go to|head to|check out|learn more at) (https?://)?(www\\.)?[a-z0-9-]+\\.(com|calm|net|org|io|co|fm|ai|gov|edu|app|tv)\\b|" +
+            "dot (com|calm|net|org|io|co|fm|ai|app|tv) slash\\b|" +
             "get (\\d+%|\\$?\\d+ off)\\b|" +
             "(percent|dollars|bucks) off\\b|" +
             "download (the )?([a-z0-9-]+ )?app\\b|" +
@@ -133,17 +146,30 @@ object AdDetector {
         RegexOption.IGNORE_CASE,
     )
 
-    /** Returns likely sponsor reads, retaining candidates without a clear ending for review. */
-    fun detect(segments: List<AdSpeechSegment>): List<AdSkipInterval> {
+    /**
+     * Returns likely sponsor reads, retaining candidates without a clear ending for review.
+     * When [silenceRangesMs] is supplied, real acoustic pauses are used to snap ad boundaries
+     * instead of walking purely on speech-gap heuristics.
+     */
+    fun detect(
+        segments: List<AdSpeechSegment>,
+        silenceRangesMs: List<LongRange> = emptyList(),
+    ): List<AdSkipInterval> {
         val ordered = segments
             .filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
             .sortedWith(compareBy<AdSpeechSegment> { it.startMs }.thenBy { it.endMs })
-        val raw = buildTranscriptChunks(ordered).flatMap(::detectInChunk)
+        val silence = silenceRangesMs
+            .filter { it.last > it.first }
+            .sortedBy { it.first }
+        val raw = buildTranscriptChunks(ordered).flatMap { detectInChunk(it, silence) }
             .sortedBy(AdSkipInterval::startMs)
         return mergeOverlapping(raw)
     }
 
-    private fun detectInChunk(segments: List<AdSpeechSegment>): List<AdSkipInterval> {
+    private fun detectInChunk(
+        segments: List<AdSpeechSegment>,
+        silenceRangesMs: List<LongRange>,
+    ): List<AdSkipInterval> {
         if (segments.isEmpty()) return emptyList()
         val transcript = StringBuilder()
         val segmentRanges = ArrayList<IntRange>(segments.size)
@@ -198,7 +224,7 @@ object AdDetector {
                     val end = if (hasReturn) {
                         returnTime
                     } else {
-                        extendToNaturalPause(segments, lastCtaEndSegment, sponsorTime)
+                        extendToNaturalPause(segments, lastCtaEndSegment, sponsorTime, silenceRangesMs)
                     }
                     if (end > sponsorTime) {
                         results += AdSkipInterval(
@@ -250,9 +276,9 @@ object AdDetector {
                 val startTime = if (anchor.category == SignalCategory.SPONSOR_INTRO) {
                     anchor.startMs
                 } else {
-                    lookbackToNaturalPause(segments, anchor.startSeg)
+                    lookbackToNaturalPause(segments, anchor.startSeg, silenceRangesMs)
                 }
-                val endTime = returnTime ?: extendToNaturalPause(segments, lastHit.endSeg, startTime)
+                val endTime = returnTime ?: extendToNaturalPause(segments, lastHit.endSeg, startTime, silenceRangesMs)
                 val alreadyCovered = results.any { anchor.startMs in it.startMs..it.endMs || endTime in it.startMs..it.endMs }
                 if (!alreadyCovered && endTime > startTime && endTime - startTime <= MAX_AD_DURATION_MS) {
                     results += AdSkipInterval(startTime, endTime, hasReturnCue = returnTime != null)
@@ -295,8 +321,20 @@ object AdDetector {
     private fun lookbackToNaturalPause(
         segments: List<AdSpeechSegment>,
         ctaStartIndex: Int,
+        silenceRangesMs: List<LongRange>,
     ): Long {
         val ctaStartMs = segments[ctaStartIndex].startMs
+        if (silenceRangesMs.isNotEmpty()) {
+            val silenceEnd = silenceRangesMs
+                .asSequence()
+                .map { it.last }
+                .filter { it in (ctaStartMs - MULTI_CTA_LOOKBACK_MS)..ctaStartMs }
+                .maxOrNull()
+            if (silenceEnd != null) {
+                return silenceEnd.coerceAtLeast(0L)
+            }
+        }
+        val lookbackLimit = if (silenceRangesMs.isNotEmpty()) TIGHT_LOOKBACK_MS else MULTI_CTA_LOOKBACK_MS
         var startMs = ctaStartMs
         var index = ctaStartIndex - 1
         while (index >= 0) {
@@ -306,7 +344,7 @@ object AdDetector {
             if (gap >= LEADING_PAUSE_BOUNDARY_MS) {
                 break
             }
-            if (ctaStartMs - current.startMs > MULTI_CTA_LOOKBACK_MS) {
+            if (ctaStartMs - current.startMs > lookbackLimit) {
                 break
             }
             startMs = current.startMs
@@ -319,8 +357,20 @@ object AdDetector {
         segments: List<AdSpeechSegment>,
         ctaEndIndex: Int,
         sponsorStartMs: Long,
+        silenceRangesMs: List<LongRange>,
     ): Long {
         val ctaEndMs = segments[ctaEndIndex].endMs
+        if (silenceRangesMs.isNotEmpty()) {
+            val silenceStart = silenceRangesMs
+                .asSequence()
+                .filter { it.last - it.first >= MIN_SILENCE_GAP_MS }
+                .map { it.first }
+                .filter { it in ctaEndMs..(ctaEndMs + END_SILENCE_SNAP_MS) }
+                .minOrNull()
+            if (silenceStart != null && !hasReturnOrSponsorBetween(segments, ctaEndMs, silenceStart)) {
+                return silenceStart
+            }
+        }
         var endMs = ctaEndMs
         var index = ctaEndIndex + 1
         while (index < segments.size) {
@@ -339,6 +389,15 @@ object AdDetector {
             index++
         }
         return endMs
+    }
+
+    private fun hasReturnOrSponsorBetween(
+        segments: List<AdSpeechSegment>,
+        startMs: Long,
+        endMs: Long,
+    ): Boolean = segments.any { segment ->
+        segment.endMs > startMs && segment.startMs < endMs &&
+            (returnPattern.containsMatchIn(segment.text) || sponsorPattern.containsMatchIn(segment.text))
     }
 
     private fun mergeOverlapping(intervals: List<AdSkipInterval>): List<AdSkipInterval> {
@@ -375,5 +434,18 @@ object AdDetector {
         return chunks
     }
 
-    private fun segmentAt(ranges: List<IntRange>, characterIndex: Int): Int = ranges.indexOfFirst { characterIndex in it }.coerceAtLeast(0)
+    private fun segmentAt(ranges: List<IntRange>, characterIndex: Int): Int {
+        var low = 0
+        var high = ranges.lastIndex
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val range = ranges[mid]
+            when {
+                characterIndex < range.first -> high = mid - 1
+                characterIndex > range.last -> low = mid + 1
+                else -> return mid
+            }
+        }
+        return 0
+    }
 }

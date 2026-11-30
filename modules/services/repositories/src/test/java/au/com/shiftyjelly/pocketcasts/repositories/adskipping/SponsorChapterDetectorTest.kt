@@ -107,4 +107,44 @@ class SponsorChapterDetectorTest {
             intervals,
         )
     }
+
+    @Test
+    fun `drops short digit only trailing markers so sponsor boundary reaches next real chapter`() {
+        val html = """
+            <p>00:00 Intro</p>
+            <p>Sponsor: Acme 05:00</p>
+            <p>123 09:00</p>
+            <p>Deep Dive 11:00</p>
+        """.trimIndent()
+
+        val intervals = SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
+            showNotesHtml = html,
+            episodeDurationMs = 20 * 60 * 1000L,
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(300_000L, 660_000L, hasReturnCue = true)),
+            intervals,
+        )
+    }
+
+    @Test
+    fun `keeps short non digit markers like dai without treating them as sponsors`() {
+        val html = """
+            <p>00:00 Intro</p>
+            <p>Sponsor: Acme 05:00</p>
+            <p>DAI 07:00</p>
+            <p>Deep Dive 11:00</p>
+        """.trimIndent()
+
+        val intervals = SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
+            showNotesHtml = html,
+            episodeDurationMs = 20 * 60 * 1000L,
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(300_000L, 420_000L, hasReturnCue = true)),
+            intervals,
+        )
+    }
 }

@@ -40,8 +40,7 @@ object SponsorChapterDetector {
         return labeledChapterPattern.matches(trimmed) || phrasePattern.containsMatchIn(trimmed)
     }
 
-    fun isSkippableSponsorChapter(chapter: Chapter): Boolean =
-        chapter.endTime > chapter.startTime && isSponsorChapter(chapter.title)
+    fun isSkippableSponsorChapter(chapter: Chapter): Boolean = chapter.endTime > chapter.startTime && isSponsorChapter(chapter.title)
 
     /**
      * Marks sponsor chapters as deselected so Pocket Casts' chapter skipping jumps past them.
@@ -96,7 +95,7 @@ object SponsorChapterDetector {
             if (trailing != null) {
                 val timeMs = parseTimestampMs(trailing.groupValues[2]) ?: continue
                 val title = trailing.groupValues[1].trim()
-                if (title.isNotEmpty() && !title.any { it.isDigit() && title.length < 4 }) {
+                if (title.isNotEmpty() && (title.length >= 4 || !title.any(Char::isDigit))) {
                     entries += timeMs to title
                 }
             }
@@ -128,11 +127,13 @@ object SponsorChapterDetector {
                 if (s >= 60) return null
                 m * 60 + s
             }
+
             3 -> {
                 val (h, m, s) = parts
                 if (m >= 60 || s >= 60) return null
                 h * 3600 + m * 60 + s
             }
+
             else -> return null
         }
         return seconds * 1000L

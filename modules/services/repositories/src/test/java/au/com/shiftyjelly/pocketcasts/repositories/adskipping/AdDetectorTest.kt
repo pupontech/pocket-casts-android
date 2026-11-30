@@ -156,4 +156,93 @@ class AdDetectorTest {
 
         assertEquals(listOf(AdSkipInterval(20_000, 26_000, hasReturnCue = false)), AdDetector.detect(segments))
     }
+
+    @Test
+    fun `tolerates small vosk mishearings for calm and cold`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 3_000, "this episode is sponsored by acme"),
+            AdSpeechSegment(3_100, 6_000, "visit acme dot calm slash offer and use promo cold save"),
+        )
+
+        assertEquals(listOf(AdSkipInterval(1_000, 6_000, hasReturnCue = false)), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `locates segments with binary search across a long transcript`() {
+        val filler = (0 until 200).map { index ->
+            AdSpeechSegment((index * 1000).toLong(), (index * 1000 + 900).toLong(), "filler word number $index")
+        }
+        val segments = filler + listOf(
+            AdSpeechSegment(200_000, 202_000, "this episode is sponsored by acme"),
+            AdSpeechSegment(202_100, 204_000, "use promo code save for twenty percent off"),
+            AdSpeechSegment(204_100, 206_000, "back to the show"),
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(200_000, 204_100, hasReturnCue = true)),
+            AdDetector.detect(segments),
+        )
+    }
+
+    @Test
+    fun `snaps start boundary to a silence range when provided`() {
+        val segments = listOf(
+            AdSpeechSegment(20_000, 21_000, "visit betterhelp dot com slash show"),
+            AdSpeechSegment(21_100, 24_000, "and use promo code save for twenty percent off"),
+        )
+        val silence = listOf(15_000L..16_500L, 19_000L..19_800L)
+
+        assertEquals(
+            listOf(AdSkipInterval(19_800, 24_000, hasReturnCue = false)),
+            AdDetector.detect(segments, silence),
+        )
+    }
+
+    @Test
+    fun `tightens lookback to twelve seconds when no silence range is present`() {
+        val show = (0 until 30).map { second ->
+            AdSpeechSegment((second * 1000).toLong(), ((second + 1) * 1000).toLong(), "show word number $second")
+        }
+        val segments = show + listOf(
+            AdSpeechSegment(30_000, 32_000, "visit betterhelp dot com slash show"),
+            AdSpeechSegment(32_100, 34_000, "use promo code save for twenty percent off"),
+        )
+        val silence = listOf(50_000L..51_000L)
+
+        assertEquals(
+            listOf(AdSkipInterval(18_000, 34_000, hasReturnCue = false)),
+            AdDetector.detect(segments, silence),
+        )
+    }
+
+    @Test
+    fun `snaps end boundary forward to a real silence when no return cue`() {
+        val segments = listOf(
+            AdSpeechSegment(1_000, 3_000, "this episode is sponsored by acme"),
+            AdSpeechSegment(3_100, 6_000, "visit acme dot com and use promo code save"),
+            AdSpeechSegment(10_000, 11_000, "some trailing speech after the ad"),
+        )
+        val silence = listOf(7_000L..8_000L)
+
+        assertEquals(
+            listOf(AdSkipInterval(1_000, 7_000, hasReturnCue = false)),
+            AdDetector.detect(segments, silence),
+        )
+    }
+
+    @Test
+    fun `auto skipped status keeps backwards compatible constructor and chapter variant`() {
+        val interval = AdSkipInterval(1_000, 2_000, hasReturnCue = false)
+        val legacy = AdSkipUiStatus.AutoSkipped(skippedFromMs = 500, interval = interval)
+        assertEquals(500L, legacy.skippedFromMs)
+        assertEquals(null, legacy.label)
+
+        val chapter = AdSkipUiStatus.AutoSkippedChapter(
+            skippedFromMs = 500,
+            chapterTitle = "Sponsor: Acme",
+            chapterIndex = 2,
+        )
+        assertEquals("Sponsor: Acme", chapter.chapterTitle)
+        assertEquals(2, chapter.chapterIndex)
+    }
 }
