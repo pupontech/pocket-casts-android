@@ -51,7 +51,20 @@ class AdSkipScanWorker @AssistedInject constructor(
                 Timber.i("AdSkipScanWorker: skipping Vosk scan for %s (sponsor chapters present)", episodeUuid)
                 Result.success()
             } else {
-                adSkipAnalysis.backgroundScan(file)
+                val fastResult = adSkipAnalysis.fastAnalysis(
+                    podcastUuid = podcastUuid,
+                    episodeUuid = episodeUuid,
+                    episodeDurationMs = 0L,
+                )
+                if (fastResult.shouldSkipLocalTranscription) {
+                    Timber.i(
+                        "AdSkipScanWorker: skipping Vosk scan for %s (full transcript available, intervals=%d)",
+                        episodeUuid,
+                        fastResult.intervals.size,
+                    )
+                } else {
+                    adSkipAnalysis.backgroundScan(file)
+                }
                 Result.success()
             }
         } catch (error: CancellationException) {

@@ -1,8 +1,6 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
-import au.com.shiftyjelly.pocketcasts.models.to.Transcript
-import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
 import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager
 import au.com.shiftyjelly.pocketcasts.repositories.shownotes.ShowNotesManager
@@ -31,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 @Singleton
@@ -52,35 +51,46 @@ class AdSkipAnalysis @Inject constructor(
 
     val modelState: StateFlow<EnglishAdSpeechModel.State> = model.state
 
-    /**
-     * Fast pre-pass (< 1s) that works on BOTH streamed and downloaded episodes:
-     * 1. Triggers show-notes loading (populating server/JSON chapters and transcript URLs).
-     * 2. Parses show-notes timestamped sponsor entries (Podcast Addict style).
-     * 3. Analyzes Pocket Casts' timestamped transcript if available.
-     *
-     * Show-notes and transcript detections are merged so dynamic mid-rolls in transcripts are never missed.
-     */
     suspend fun fastIntervals(
         podcastUuid: String?,
         episodeUuid: String,
         episodeDurationMs: Long,
-    ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
+    ): List<AdSkipInterval> = fastAnalysis(
+        podcastUuid = podcastUuid,
+        episodeUuid = episodeUuid,
+        episodeDurationMs = episodeDurationMs,
+    ).intervals
+
+    /**
+     * Fast pre-pass that works on BOTH streamed and downloaded episodes:
+     * 1. Triggers show-notes loading (populating server/JSON chapters and transcript URLs), bounded by timeout.
+     * 2. Parses show-notes timestamped sponsor entries (Podcast Addict style).
+     * 3. Analyzes Pocket Casts' timestamped transcript if available, skipping heavy local Vosk when
+     *    a full timed transcript already covers the episode.
+     */
+    suspend fun fastAnalysis(
+        podcastUuid: String?,
+        episodeUuid: String,
+        episodeDurationMs: Long,
+    ): FastAdAnalysisResult = withContext(Dispatchers.IO) {
         val showNotesSponsorIntervals = if (!podcastUuid.isNullOrBlank()) {
             runCatching {
-                when (val state = showNotesManager.get().loadShowNotes(podcastUuid, episodeUuid)) {
-                    is ShowNotesState.Loaded -> SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
-                        showNotesHtml = state.showNotes,
-                        episodeDurationMs = episodeDurationMs,
-                    )
+                withTimeoutOrNull(SHOW_NOTES_TIMEOUT_MS) {
+                    when (val state = showNotesManager.get().loadShowNotes(podcastUuid, episodeUuid)) {
+                        is ShowNotesState.Loaded -> SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
+                            showNotesHtml = state.showNotes,
+                            episodeDurationMs = episodeDurationMs,
+                        )
 
-                    else -> emptyList()
-                }
+                        else -> emptyList()
+                    }
+                }.orEmpty()
             }.getOrElse { emptyList() }
         } else {
             emptyList()
         }
 
-        val transcriptIntervals = detectTranscriptIntervals(episodeUuid)
+        val transcriptResult = detectTranscriptAds(episodeUuid, episodeDurationMs)
 
         if (showNotesSponsorIntervals.isNotEmpty()) {
             Timber.i(
@@ -89,61 +99,55 @@ class AdSkipAnalysis @Inject constructor(
                 showNotesSponsorIntervals.size,
             )
         }
-        if (transcriptIntervals.isNotEmpty()) {
+        if (transcriptResult.intervals.isNotEmpty()) {
             Timber.i(
                 "AdSkipAnalysis: transcript pre-pass for %s -> %d interval(s): %s",
                 episodeUuid,
-                transcriptIntervals.size,
-                transcriptIntervals.joinToString { "${it.startMs}..${it.endMs}ms" },
+                transcriptResult.intervals.size,
+                transcriptResult.intervals.joinToString { "${it.startMs}..${it.endMs}ms" },
             )
         }
-        mergeAdSkipIntervals(showNotesSponsorIntervals + transcriptIntervals)
+        FastAdAnalysisResult(
+            intervals = mergeAdSkipIntervals(showNotesSponsorIntervals + transcriptResult.intervals),
+            hasFullTimedTranscript = transcriptResult.hasFullTimedTranscript,
+            transcriptIsGenerated = transcriptResult.isGenerated,
+            shouldSkipLocalTranscription = transcriptResult.shouldSkipLocalTranscription,
+        )
     }
 
-    private suspend fun detectTranscriptIntervals(episodeUuid: String): List<AdSkipInterval> {
-        val transcript = runCatching {
-            val manager = transcriptManager.get()
-            (manager.loadTranscript(episodeUuid) as? Transcript.Text)
-                ?: manager.loadGeneratedTranscript(episodeUuid)
-        }.getOrNull() ?: return emptyList()
+    private suspend fun detectTranscriptAds(
+        episodeUuid: String,
+        episodeDurationMs: Long,
+    ): TranscriptAdResult {
+        val transcript = EpisodeTranscriptAdSource.loadTranscriptQuickly(
+            transcriptManager = transcriptManager.get(),
+            episodeUuid = episodeUuid,
+        ) ?: return TranscriptAdResult.Empty
 
         val fp = fingerprintTimingManager.get().takeIf { it.activeEpisodeUuid == episodeUuid }
-        val segments = transcript.entries.flatMap { entry ->
-            when (entry) {
-                is TranscriptEntry.Text -> {
-                    if (entry.words.isNotEmpty()) {
-                        entry.words.mapNotNull { word ->
-                            if (word.startTimeMs >= 0L && word.endTimeMs > word.startTimeMs && word.text.isNotBlank()) {
-                                val start = fp?.playbackTimeMs(word.startTimeMs / 1000.0)?.toLong() ?: word.startTimeMs
-                                val end = fp?.playbackTimeMs(word.endTimeMs / 1000.0)?.toLong() ?: word.endTimeMs
-                                if (end > start) AdSpeechSegment(start, end, word.text) else null
-                            } else {
-                                null
-                            }
-                        }
-                    } else if (entry.startTimeMs >= 0L && entry.endTimeMs > entry.startTimeMs && entry.value.isNotBlank()) {
-                        val start = fp?.playbackTimeMs(entry.startTimeMs / 1000.0)?.toLong() ?: entry.startTimeMs
-                        val end = fp?.playbackTimeMs(entry.endTimeMs / 1000.0)?.toLong() ?: entry.endTimeMs
-                        if (end > start) listOf(AdSpeechSegment(start, end, entry.value)) else emptyList()
-                    } else {
-                        emptyList()
-                    }
-                }
+        val segments = EpisodeTranscriptAdSource.extractTimedSegments(
+            entries = transcript.entries,
+            mapSecondsToPlaybackMs = fp?.let { timing -> { seconds -> timing.playbackTimeMs(seconds)?.toLong() } },
+        )
+        if (segments.isEmpty()) return TranscriptAdResult.Empty
 
-                else -> emptyList()
-            }
-        }
-        if (segments.isEmpty()) return emptyList()
+        val hasFullCoverage = EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments, episodeDurationMs)
         val llmResult = llmAdClassifier.classify(segments)
-        if (llmResult != null) {
+        val intervals = if (llmResult != null) {
             Timber.i(
                 "AdSkipAnalysis: LLM transcript pre-pass for %s -> %d interval(s)",
                 episodeUuid,
                 llmResult.size,
             )
-            return llmResult
+            llmResult
+        } else {
+            AdDetector.detect(segments)
         }
-        return AdDetector.detect(segments)
+        return TranscriptAdResult(
+            intervals = intervals,
+            hasFullTimedTranscript = hasFullCoverage,
+            isGenerated = transcript.isGenerated,
+        )
     }
 
     /** Enqueues the post-download scan through WorkManager so it runs under battery/background constraints. */
@@ -343,6 +347,7 @@ class AdSkipAnalysis @Inject constructor(
     private companion object {
         const val CACHE_DIR_NAME = "ad-skip-v5"
         const val MAX_CACHE_ENTRIES = 500
+        const val SHOW_NOTES_TIMEOUT_MS = 4_000L
     }
 }
 
