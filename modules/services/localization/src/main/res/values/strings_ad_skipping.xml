@@ -10,7 +10,9 @@
     <string name="ad_skip_scanning_progress">Scanning for ads… %1$d%%</string>
     <string name="ad_skip_scanning_progress_found">Scanning for ads… %1$d%% (%2$d found)</string>
     <string name="ad_skip_ready_next">%1$d ads detected · Next at %2$s</string>
+    <string name="ad_skip_ready_next_in">%1$d ads detected · Next at %2$s (in %3$s)</string>
     <string name="ad_skip_ready_next_one">1 ad detected · Next at %1$s</string>
+    <string name="ad_skip_ready_next_one_in">1 ad detected · Next at %1$s (in %2$s)</string>
     <string name="ad_skip_ready_count">%1$d ads detected</string>
     <string name="ad_skip_ready_count_one">1 ad detected</string>
     <string name="ad_skip_ready_none">Ad scan complete · No ads detected</string>

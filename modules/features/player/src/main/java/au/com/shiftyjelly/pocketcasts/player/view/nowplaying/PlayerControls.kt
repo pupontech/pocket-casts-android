@@ -76,6 +76,17 @@ fun PlayerControls(
     }.observeAsState(PlayerControlsData())
 
     val adSkipStatus by playerViewModel.adSkipStatus.collectAsStateWithLifecycle()
+    val adSkipTimeContext by remember {
+        playerViewModel.listDataLive.map {
+            AdSkipTimeContext(
+                positionMs = it.podcastHeader.positionMs.toLong(),
+                playbackSpeed = it.podcastHeader.playbackEffects.playbackSpeed,
+                adjustRemainingTimeDuration = it.podcastHeader.adjustRemainingTimeDuration,
+                chapters = it.podcastHeader.chapters,
+            )
+        }
+    }.observeAsState(AdSkipTimeContext())
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -91,6 +102,7 @@ fun PlayerControls(
         AdSkipStatusBanner(
             status = adSkipStatus,
             playerColors = playerColors,
+            timeContext = adSkipTimeContext,
             onSkipClick = { interval -> playerViewModel.skipSuggestedAd(interval) },
             onUndoClick = { playerViewModel.undoAutoSkippedAd() },
         )
