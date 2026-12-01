@@ -85,14 +85,29 @@ git push --force-with-lease fork personal/daily-driver
 # Format check on changed Kotlin files (pass absolute paths on Windows/macOS/Linux)
 ./gradlew spotlessKotlinCheck
 
-# Build production-server debug APK
-./gradlew :app:assembleDebugProd
+# Build R8-minified production-server APK (smaller + faster Compose rendering on E-Ink)
+./gradlew :app:assembleDebugProd -PforkMinify=true
 ```
+
+## Automated CI Releases & Personal Signing (`personal/daily-driver` only)
+
+Two fork-only GitHub Actions workflows live exclusively on `personal/daily-driver` (never on upstreamable feature branches):
+- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), uploads the artifact, and publishes a GitHub Release on `workflow_dispatch` or `v*-fork.*` tags.
+- **`.github/workflows/upstream-sync-check.yml`**: Runs weekly (or manually) to check how many commits `Automattic/pocket-casts-android:main` is ahead and dry-run tests rebasing `feature/e-ink-theme` and `feature/local-ad-skipping`.
+
+### Optional Personal Keystore Signing
+By default, `fork-build.gradle` signs `debugProd` with the repo's `debug.keystore` so builds install and upgrade seamlessly out of the box. To sign with your own personal release keystore instead:
+1. Add these GitHub Actions repository secrets (or pass `-PforkKeystorePath` / `FORK_KEYSTORE_*` locally):
+   - `FORK_KEYSTORE_BASE64` (base64-encoded `.jks` file)
+   - `FORK_KEYSTORE_PASSWORD`
+   - `FORK_KEY_ALIAS`
+   - `FORK_KEY_PASSWORD`
+2. Note: Switching signing keys requires uninstalling a previously `debug.keystore`-signed APK once before installing the newly signed APK.
 
 ## Upstreaming `feature/e-ink-theme` to Pocket Casts
 
 When opening an upstream PR from `feature/e-ink-theme`:
-1. Confirm `git diff --stat main..feature/e-ink-theme` contains only E-Ink theme files (no Vosk/ad-skipping changes).
+1. Confirm `git diff --stat main..feature/e-ink-theme` contains only E-Ink theme files (no Vosk/ad-skipping, no `fork-build.gradle`, no fork GitHub Actions).
 2. Decide whether upstream reviewers prefer `ThemeType.E_INK` as a free theme (`isPlus = false`, current default for accessibility) or Plus-gated (`isPlus = true` in `Theme.kt`).
 3. Confirm `scripts/themes/apply_eink_theme_colors.py` is either kept as a helper or omitted if Automattic prefers only the final `ThemeColor.kt` diff.
-4. Run `./gradlew spotlessCheck`, `:app:assembleDebugProd`, `:automotive:assembleDebugProd`, and `:wear:assembleDebugProd` before opening the PR.
+4. Run `./gradlew spotlessCheck` and verify `:app:compileDebugProdKotlin`, `:automotive:compileDebugProdKotlin`, `:wear:compileDebugProdKotlin`, and `:tv:compileDebugProdKotlin` before opening the PR.

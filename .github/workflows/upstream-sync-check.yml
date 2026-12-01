@@ -1,0 +1,63 @@
+name: Upstream Sync Check
+
+on:
+  schedule:
+    # Weekly Monday at 09:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    name: Dry-Run Upstream Rebase Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream Automattic/pocket-casts-android
+        run: |
+          git remote add upstream https://github.com/Automattic/pocket-casts-android.git || true
+          git fetch upstream main
+          git fetch origin main feature/e-ink-theme feature/local-ad-skipping personal/daily-driver
+
+      - name: Dry-run rebase feature branches onto upstream/main
+        run: |
+          git config user.name "Fork Sync Bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+
+          BEHIND=$(git rev-list --count origin/main..upstream/main)
+          echo "## Upstream Sync Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upstream \`Automattic/pocket-casts-android:main\` is **${BEHIND}** commit(s) ahead of \`origin/main\`." >> "$GITHUB_STEP_SUMMARY"
+
+          check_branch() {
+            local branch="$1"
+            local run_eink_script="$2"
+            git checkout -B "dryrun/${branch}" "origin/${branch}"
+            if git rebase upstream/main; then
+              echo "- \`${branch}\`: ✅ Rebases cleanly onto \`upstream/main\`" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$run_eink_script" = "true" ] && git diff --name-only --diff-filter=U | grep -qx "modules/services/ui/src/main/java/au/com/shiftyjelly/pocketcasts/ui/theme/ThemeColor.kt"; then
+              git checkout --theirs modules/services/ui/src/main/java/au/com/shiftyjelly/pocketcasts/ui/theme/ThemeColor.kt
+              python3 scripts/themes/apply_eink_theme_colors.py
+              git add modules/services/ui/src/main/java/au/com/shiftyjelly/pocketcasts/ui/theme/ThemeColor.kt
+              if GIT_EDITOR=true git rebase --continue; then
+                echo "- \`${branch}\`: ✅ Rebases cleanly after auto-regenerating \`ThemeColor.kt\`" >> "$GITHUB_STEP_SUMMARY"
+              else
+                CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+                git rebase --abort || true
+                echo "- \`${branch}\`: ⚠️ Needs manual conflict resolution in: \`${CONFLICTS}\`" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            else
+              CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+              git rebase --abort || true
+              echo "- \`${branch}\`: ⚠️ Needs manual conflict resolution in: \`${CONFLICTS}\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+
+          check_branch "feature/e-ink-theme" "true"
+          check_branch "feature/local-ad-skipping" "false"

@@ -1,0 +1,70 @@
+// Isolated fork build configuration (personal/daily-driver only).
+// Opt-in flags:
+//   -PforkMinify=true                  Enable R8 minification & resource shrinking on debugProd
+//   -PforkKeystorePath=<file>          Sign debugProd with a personal release keystore
+//   -PforkKeystorePassword=<pass>      (also supported via FORK_KEYSTORE_* environment variables)
+//   -PforkKeyAlias=<alias>
+//   -PforkKeyPassword=<pass>
+
+def forkMinifyEnabled = providers.gradleProperty("forkMinify")
+    .orElse(providers.environmentVariable("FORK_MINIFY"))
+    .map { it.equalsIgnoreCase("true") }
+    .getOrElse(false)
+
+def forkKeystorePath = providers.gradleProperty("forkKeystorePath")
+    .orElse(providers.environmentVariable("FORK_KEYSTORE_PATH"))
+    .orNull?.trim() ?: null
+def forkKeystorePassword = providers.gradleProperty("forkKeystorePassword")
+    .orElse(providers.environmentVariable("FORK_KEYSTORE_PASSWORD"))
+    .orNull?.trim() ?: null
+def forkKeyAlias = providers.gradleProperty("forkKeyAlias")
+    .orElse(providers.environmentVariable("FORK_KEY_ALIAS"))
+    .orNull?.trim() ?: null
+def forkKeyPassword = providers.gradleProperty("forkKeyPassword")
+    .orElse(providers.environmentVariable("FORK_KEY_PASSWORD"))
+    .orNull?.trim() ?: null
+
+def forkKeystoreFile = forkKeystorePath ? new File(forkKeystorePath) : null
+def hasForkSigning = forkKeystoreFile != null &&
+    forkKeystoreFile.isFile() &&
+    forkKeystorePassword != null &&
+    forkKeyAlias != null &&
+    forkKeyPassword != null
+
+if (forkMinifyEnabled || hasForkSigning) {
+    subprojects { sub ->
+        if (sub.name != "app") return
+        sub.plugins.withId("com.android.application") {
+            sub.android {
+                if (hasForkSigning) {
+                    signingConfigs {
+                        forkRelease {
+                            storeFile = forkKeystoreFile
+                            storePassword = forkKeystorePassword
+                            keyAlias = forkKeyAlias
+                            keyPassword = forkKeyPassword
+                        }
+                    }
+                }
+                buildTypes {
+                    debugProd {
+                        if (hasForkSigning) {
+                            signingConfig = signingConfigs.forkRelease
+                        }
+                        if (forkMinifyEnabled) {
+                            debuggable = false
+                            minifyEnabled = true
+                            shrinkResources = true
+                            proguardFiles(
+                                getDefaultProguardFile("proguard-android-optimize.txt"),
+                                rootProject.file("proguard-rules.pro"),
+                                rootProject.file("proguard-rules-no-obfuscate.pro"),
+                                rootProject.file("proguard-rules-fork.pro"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

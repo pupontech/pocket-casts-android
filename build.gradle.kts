@@ -39,6 +39,7 @@ plugins {
 
 apply(from = rootProject.file("dependencies.gradle.kts"))
 apply(from = "scripts/git-hooks/install.gradle")
+apply(from = "fork-build.gradle")
 
 measureBuilds {
     enable = project.extra.properties["measureBuildsEnabled"]?.toString().toBoolean()
