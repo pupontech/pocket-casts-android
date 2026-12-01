@@ -2,7 +2,10 @@ package au.com.shiftyjelly.pocketcasts.player.view
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.widget.FrameLayout
@@ -13,6 +16,8 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.player.R
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.SponsorChapterDetector
 import au.com.shiftyjelly.pocketcasts.ui.theme.Theme
 import au.com.shiftyjelly.pocketcasts.ui.theme.ThemeColor
 import au.com.shiftyjelly.pocketcasts.utils.toHhMmSs
@@ -30,6 +35,12 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     private var chapters = Chapters()
     private var playbackSpeed = 1.0
     private var adjustDuration = false
+    private var adIntervals: List<AdSkipInterval> = emptyList()
+    private val adMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xE6FFB300.toInt()
+    }
+    private val markerRect = RectF()
     private val seekBar = view.findViewById(R.id.seekBarInternal) as AppCompatSeekBar
     private val elapsedTimeText = view.findViewById(R.id.elapsedTime) as TextView
     private val remainingTimeText = view.findViewById(R.id.remainingTime) as TextView
@@ -73,12 +84,21 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         }
         this.chapters = chapters
         updateTextViews()
+        invalidate()
     }
 
     fun setDuration(duration: Duration) {
         this.duration = duration
         seekBar.max = duration.inWholeSeconds.toInt()
         updateTextViews()
+        invalidate()
+    }
+
+    fun setAdIntervals(intervals: List<AdSkipInterval>) {
+        if (this.adIntervals != intervals) {
+            this.adIntervals = intervals
+            invalidate()
+        }
     }
 
     fun setPlaybackSpeed(playbackSpeed: Double) {
@@ -155,6 +175,40 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         } else {
             duration - currentTime
         }.coerceAtLeast(Duration.ZERO)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (duration <= Duration.ZERO) return
+        val density = resources.displayMetrics.density
+        val trackLeft = (seekBar.left + seekBar.paddingLeft).toFloat()
+        val trackRight = (seekBar.right - seekBar.paddingRight).toFloat()
+        val centerY = seekBar.top + seekBar.paddingTop +
+            (seekBar.height - seekBar.paddingTop - seekBar.paddingBottom) / 2f
+        val thickness = 4f * density
+        val minWidth = 3f * density
+        val durationMs = duration.inWholeMilliseconds.toFloat()
+        if (durationMs <= 0f) return
+
+        fun drawMarker(startMs: Long, endMs: Long) {
+            if (endMs <= startMs) return
+            val left = trackLeft + (trackRight - trackLeft) * (startMs / durationMs).coerceIn(0f, 1f)
+            val right = trackLeft + (trackRight - trackLeft) * (endMs / durationMs).coerceIn(0f, 1f)
+            val width = (right - left).coerceAtLeast(minWidth)
+            val clampedRight = (left + width).coerceAtMost(trackRight)
+            val clampedLeft = (clampedRight - width).coerceAtLeast(trackLeft)
+            markerRect.set(clampedLeft, centerY - thickness / 2f, clampedRight, centerY + thickness / 2f)
+            canvas.drawRoundRect(markerRect, thickness / 2f, thickness / 2f, adMarkerPaint)
+        }
+
+        for (interval in adIntervals) {
+            drawMarker(interval.startMs, interval.endMs)
+        }
+        for (chapter in chapters) {
+            if (!chapter.selected && SponsorChapterDetector.isSponsorChapter(chapter.title)) {
+                drawMarker(chapter.startTime.inWholeMilliseconds, chapter.endTime.inWholeMilliseconds)
+            }
+        }
     }
 
     interface OnUserSeekListener {

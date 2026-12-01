@@ -33,6 +33,7 @@ import au.com.shiftyjelly.pocketcasts.compose.navigation.slideOutToEnd
 import au.com.shiftyjelly.pocketcasts.compose.navigation.slideOutToStart
 import au.com.shiftyjelly.pocketcasts.compose.theme
 import au.com.shiftyjelly.pocketcasts.podcasts.viewmodel.PodcastSettingsViewModel
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.PodcastAdSkipMode
 import au.com.shiftyjelly.pocketcasts.ui.theme.Theme
 import au.com.shiftyjelly.pocketcasts.ui.theme.ThemeColor
 import au.com.shiftyjelly.pocketcasts.views.helper.ToolbarColors
@@ -72,6 +73,7 @@ internal fun PodcastSettingsPage(
     onChangeAutoArchiveAfterInactiveSetting: () -> Unit,
     onChangeAutoArchiveLimitSetting: () -> Unit,
     onChangePlaybackEffects: (Boolean) -> Unit,
+    onChangeAdSkipMode: (PodcastAdSkipMode) -> Unit,
     onDecrementPlaybackSpeed: () -> Unit,
     onIncrementPlaybackSpeed: () -> Unit,
     onChangeTrimMode: (Boolean) -> Unit,
@@ -157,6 +159,7 @@ internal fun PodcastSettingsPage(
                     onChangePlaybackEffectsSettings = {
                         navController.navigateOnce(PodcastSettingsRoutes.EFFECTS)
                     },
+                    onChangeAdSkipMode = onChangeAdSkipMode,
                     onDecrementSkipFirst = onDecrementSkipFirst,
                     onIncrementSkipFirst = onIncrementSkipFirst,
                     onDecrementSkipLast = onDecrementSkipLast,

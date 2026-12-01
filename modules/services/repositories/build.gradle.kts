@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.rx2.android)
     implementation(libs.rx2.kotlin)
     implementation(libs.timber)
+    implementation(libs.vosk.android)
 
     implementation(projects.modules.services.deeplink)
     implementation(projects.modules.services.images)

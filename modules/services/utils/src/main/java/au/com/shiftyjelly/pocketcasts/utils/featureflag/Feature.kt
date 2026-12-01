@@ -414,6 +414,24 @@ enum class Feature(
         hasDevToggle = true,
         addedOn = LocalDate.parse("2026-11-11"),
     ),
+    LOCAL_DOWNLOAD_AD_SKIP(
+        key = "local_download_ad_skip",
+        title = "Experimental English ad skipping (chapters, transcripts, and downloads)",
+        defaultValue = false,
+        tier = FeatureTier.Free,
+        hasFirebaseRemoteFlag = false,
+        hasDevToggle = true,
+        addedOn = LocalDate.parse("2026-11-30"),
+    ),
+    LOCAL_AD_AUTO_SKIP(
+        key = "local_ad_auto_skip",
+        title = "Auto-skip detected ads",
+        defaultValue = true,
+        tier = FeatureTier.Free,
+        hasFirebaseRemoteFlag = false,
+        hasDevToggle = true,
+        addedOn = LocalDate.parse("2026-11-30"),
+    ),
 
     // Playback 2026, the yearly listening recap. Also the remote kill switch: turning it off hides every entry point.
     PLAYBACK_2026(

@@ -2,16 +2,27 @@ package au.com.shiftyjelly.pocketcasts.settings.viewmodel
 
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
+import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.localization.R
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
+import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 @HiltViewModel
-class BetaFeaturesViewModel @Inject constructor() : ViewModel() {
+class BetaFeaturesViewModel @Inject constructor(
+    private val englishAdSpeechModel: EnglishAdSpeechModel,
+    private val playbackManager: PlaybackManager,
+    @ApplicationScope private val applicationScope: CoroutineScope,
+) : ViewModel() {
+
+    val adSpeechModelState: StateFlow<EnglishAdSpeechModel.State> = englishAdSpeechModel.state
 
     enum class SortOrder(@StringRes val labelId: Int) {
         Name(R.string.settings_beta_features_sort_name),
@@ -46,6 +57,16 @@ class BetaFeaturesViewModel @Inject constructor() : ViewModel() {
 
     fun setFeatureEnabled(feature: Feature, enabled: Boolean) {
         FeatureFlag.setEnabled(feature, enabled)
+        if (feature == Feature.LOCAL_DOWNLOAD_AD_SKIP) {
+            if (enabled) {
+                applicationScope.launch {
+                    englishAdSpeechModel.ensureInstalled()
+                    playbackManager.refreshAdSkipAnalysis()
+                }
+            } else {
+                playbackManager.refreshAdSkipAnalysis()
+            }
+        }
         _state.value = _state.value.copy(
             featureFlags = featureFlags(_state.value.sortOrder),
         )

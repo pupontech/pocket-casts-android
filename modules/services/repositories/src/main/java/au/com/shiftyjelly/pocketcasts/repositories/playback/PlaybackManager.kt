@@ -43,6 +43,9 @@ import au.com.shiftyjelly.pocketcasts.preferences.model.AutoAddUpNextLimitBehavi
 import au.com.shiftyjelly.pocketcasts.preferences.model.AutoPlaySource
 import au.com.shiftyjelly.pocketcasts.preferences.model.PlayOverNotificationSetting
 import au.com.shiftyjelly.pocketcasts.repositories.R
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPlaybackController
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
 import au.com.shiftyjelly.pocketcasts.repositories.bookmark.BookmarkManager
 import au.com.shiftyjelly.pocketcasts.repositories.chromecast.CastManager
 import au.com.shiftyjelly.pocketcasts.repositories.di.NotificationPermissionChecker
@@ -132,6 +135,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -180,6 +184,7 @@ open class PlaybackManager @Inject constructor(
     private val alternateEnclosureManager: AlternateEnclosureManager,
     private val generatedChapterSeeker: Lazy<GeneratedChapterSeeker>,
     private val playbackServiceErrorReporter: PlaybackServiceErrorReporter,
+    private val adSkipController: AdSkipPlaybackController,
 ) : FocusManager.FocusChangeListener,
     AudioNoisyManager.AudioBecomingNoisyListener,
     CoroutineScope {
@@ -252,6 +257,36 @@ open class PlaybackManager @Inject constructor(
     private var lastWarnedPlayedEpisodeUuid: String? = null
     private var lastPlayedEpisodeUuid: String? = null
     private var lastTrackedAutoPlaySource: AutoPlaySource? = null
+
+    val suggestedAd: StateFlow<AdSkipInterval?> get() = adSkipController.suggestedAd
+    val adIntervals: StateFlow<List<AdSkipInterval>> get() = adSkipController.adIntervals
+    val adSkipStatus: StateFlow<AdSkipUiStatus> get() = adSkipController.adSkipStatus
+
+    init {
+        adSkipController.bind(
+            object : AdSkipPlaybackController.Host {
+                override val playbackScope: CoroutineScope get() = this@PlaybackManager
+                override fun getCurrentEpisode(): BaseEpisode? = this@PlaybackManager.getCurrentEpisode()
+                override fun currentPlayer(): Player? = player
+                override fun currentPlaybackState(): PlaybackState = playbackStateRelay.blockingFirst()
+                override fun isPlaying(): Boolean = this@PlaybackManager.isPlaying()
+                override suspend fun isCastConnected(): Boolean = castManager.isConnected()
+                override fun isSleepBoundaryActive(): Boolean = isSleepAfterEpisodeEnabled() || isSleepAfterChapterEnabled()
+                override fun ensureChaptersObserved(episodeUuid: String) = onEpisodeChanged(episodeUuid)
+                override fun reapplyChapters(chapters: Chapters) = onChaptersAvailable(chapters)
+                override suspend fun seekPastAd(positionMs: Int) {
+                    cancelPendingChapterSeek()
+                    seekToTimeMsInternal(positionMs)
+                }
+            },
+        )
+    }
+
+    fun refreshAdSkipAnalysis() = adSkipController.refresh()
+
+    fun skipSuggestedAd(interval: AdSkipInterval) = adSkipController.skipSuggestedAd(interval)
+
+    fun undoAutoSkippedAd() = adSkipController.undoAutoSkippedAd()
 
     private val lastPrefetchedEpisodeUuid = AtomicReference<String?>(null)
 
@@ -1111,6 +1146,7 @@ open class PlaybackManager @Inject constructor(
 
     suspend fun stop() {
         LogBuffer.i(LogBuffer.TAG_PLAYBACK, "Stopping playback")
+        adSkipController.clear()
 
         flushPendingContentTypeEvents()
 
@@ -1207,6 +1243,7 @@ open class PlaybackManager @Inject constructor(
             }
 
             player?.seekToTimeMs(positionMs)
+            adSkipController.onPositionUpdated(episode, positionMs, allowAutoSkip = false)
         }
 
         withContext(Dispatchers.Main) {
@@ -2025,6 +2062,7 @@ open class PlaybackManager @Inject constructor(
     private var observeChaptersJob: Job? = null
 
     private fun onEpisodeChanged(episodeUuid: String) {
+        adSkipController.onEpisodeChanged(episodeUuid)
         observeChaptersJob?.cancel()
         observeChaptersJob = chapterManager.observerChaptersForEpisode(episodeUuid)
             .onEach { onChaptersAvailable(it) }
@@ -2035,15 +2073,20 @@ open class PlaybackManager @Inject constructor(
     private var observeChaptersSkipping: Job? = null
 
     private fun onChaptersAvailable(chapters: Chapters) {
+        val effectiveChapters = adSkipController.applySponsorChapters(chapters)
         playbackStateRelay.blockingFirst().let { playbackState ->
-            playbackStateRelay.accept(playbackState.copy(chapters = chapters))
+            if (adSkipController.shouldAcceptChapterUpdate(playbackState.episodeUuid)) {
+                playbackStateRelay.accept(playbackState.copy(chapters = effectiveChapters))
+            }
         }
         observeChaptersSkipping?.cancel()
         observeChaptersSkipping = playbackStateRelay.asFlow()
             .map { it.positionMs.milliseconds }
+            .distinctUntilChanged()
             .onEach { position ->
-                val currentChapter = chapters.firstOrNull { position in it }
-                if (currentChapter?.selected == false) {
+                val currentChapter = effectiveChapters.firstOrNull { position in it }
+                if (currentChapter != null && !currentChapter.selected && pendingChapterSeek == null) {
+                    adSkipController.onChapterAutoSkipped(currentChapter, position.inWholeMilliseconds)
                     skipToNextSelectedOrLastChapter()
                 }
             }
@@ -2410,6 +2453,7 @@ open class PlaybackManager @Inject constructor(
 
         player?.setPodcast(podcast)
         player?.setEpisode(episode, videoStreamPreferred)
+        adSkipController.prepare(episode, castConnected)
 
         val playbackEffects = if (podcast != null && podcast.overrideGlobalEffects) {
             podcast.playbackEffects
@@ -2769,6 +2813,8 @@ open class PlaybackManager @Inject constructor(
         if (positionMs < 0) {
             return
         }
+
+        adSkipController.onPositionUpdated(episode, positionMs)
 
         val durationMs = player?.durationMs()
         @Suppress("KotlinConstantConditions") // This is a false positive

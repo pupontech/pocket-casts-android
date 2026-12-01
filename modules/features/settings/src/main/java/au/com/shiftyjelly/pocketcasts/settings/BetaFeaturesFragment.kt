@@ -34,6 +34,7 @@ import au.com.shiftyjelly.pocketcasts.compose.extensions.contentWithoutConsumedI
 import au.com.shiftyjelly.pocketcasts.compose.preview.ThemePreviewParameterProvider
 import au.com.shiftyjelly.pocketcasts.localization.R
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.settings.viewmodel.BetaFeaturesViewModel
 import au.com.shiftyjelly.pocketcasts.settings.viewmodel.BetaFeaturesViewModel.SortOrder
 import au.com.shiftyjelly.pocketcasts.ui.theme.Theme
@@ -59,9 +60,11 @@ class BetaFeaturesFragment : BaseFragment() {
     ) = contentWithoutConsumedInsets {
         AppThemeWithBackground(theme.activeTheme) {
             val state by viewModel.state.collectAsState()
+            val adSpeechModelState by viewModel.adSpeechModelState.collectAsStateWithLifecycle()
             val bottomInset = settings.bottomInset.collectAsStateWithLifecycle(0)
             BetaFeaturesPage(
                 state = state,
+                adSpeechModelState = adSpeechModelState,
                 onFeatureChange = viewModel::setFeatureEnabled,
                 onSortClick = ::openSortOptions,
                 onBackPress = {
@@ -89,6 +92,7 @@ class BetaFeaturesFragment : BaseFragment() {
 @Composable
 private fun BetaFeaturesPage(
     state: BetaFeaturesViewModel.State,
+    adSpeechModelState: EnglishAdSpeechModel.State,
     onFeatureChange: (Feature, Boolean) -> Unit,
     onSortClick: () -> Unit,
     onBackPress: () -> Unit,
@@ -115,8 +119,26 @@ private fun BetaFeaturesPage(
         ) {
             for (feature in state.featureFlags) {
                 item {
+                    val secondaryText = if (feature.featureFlag == Feature.LOCAL_DOWNLOAD_AD_SKIP) {
+                        when (adSpeechModelState) {
+                            EnglishAdSpeechModel.State.NotDownloaded -> stringResource(R.string.settings_local_ad_skip_model_not_downloaded)
+                            is EnglishAdSpeechModel.State.Downloading -> stringResource(
+                                R.string.settings_local_ad_skip_model_downloading,
+                                adSpeechModelState.progressPercent,
+                            )
+                            EnglishAdSpeechModel.State.Extracting -> stringResource(R.string.settings_local_ad_skip_model_extracting)
+                            EnglishAdSpeechModel.State.Installed -> stringResource(R.string.settings_local_ad_skip_model_installed)
+                            is EnglishAdSpeechModel.State.Failed -> stringResource(
+                                R.string.settings_local_ad_skip_model_failed,
+                                adSpeechModelState.message,
+                            )
+                        }
+                    } else {
+                        null
+                    }
                     SettingRow(
                         primaryText = feature.featureFlag.title,
+                        secondaryText = secondaryText,
                         toggle = SettingRowToggle.Switch(checked = feature.isEnabled),
                         modifier = Modifier.toggleable(
                             value = feature.isEnabled,
@@ -140,6 +162,7 @@ private fun BetaFeaturesPagePreview(
     AppTheme(themeType) {
         BetaFeaturesPage(
             state = BetaFeaturesViewModel.State(featureFlags = Feature.entries.map { BetaFeaturesViewModel.FeatureFlagWrapper(featureFlag = it, isEnabled = true) }),
+            adSpeechModelState = EnglishAdSpeechModel.State.NotDownloaded,
             onFeatureChange = { _, _ -> },
             onSortClick = {},
             onBackPress = {},

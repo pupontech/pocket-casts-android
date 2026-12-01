@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.map
 import au.com.shiftyjelly.pocketcasts.compose.AppTheme
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
@@ -73,15 +75,26 @@ fun PlayerControls(
             }
     }.observeAsState(PlayerControlsData())
 
-    Content(
-        playerColors = playerColors,
-        playerControlsData = playerControlsData,
-        onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
-        onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
-        onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
-        onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+    val adSkipStatus by playerViewModel.adSkipStatus.collectAsStateWithLifecycle()
+    Column(
         modifier = modifier,
-    )
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Content(
+            playerColors = playerColors,
+            playerControlsData = playerControlsData,
+            onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
+            onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
+            onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
+            onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+        )
+        AdSkipStatusBanner(
+            status = adSkipStatus,
+            playerColors = playerColors,
+            onSkipClick = { interval -> playerViewModel.skipSuggestedAd(interval) },
+            onUndoClick = { playerViewModel.undoAutoSkippedAd() },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterialApi::class)
