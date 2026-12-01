@@ -77,7 +77,7 @@ fun ShelfItemRow(
         item.iconId(episode)
     }
     CompositionLocalProvider(
-        LocalRippleConfiguration provides if (isEditable) {
+        LocalRippleConfiguration provides if (isEditable || MaterialTheme.theme.isEInk) {
             null
         } else {
             RippleConfiguration(
