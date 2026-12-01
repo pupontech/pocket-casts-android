@@ -38,7 +38,11 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     private var adIntervals: List<AdSkipInterval> = emptyList()
     private val adMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0xE6FFB300.toInt()
+        color = 0xF2FFB300.toInt()
+    }
+    private val adMarkerPassedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x73FFB300.toInt()
     }
     private val markerRect = RectF()
     private val seekBar = view.findViewById(R.id.seekBarInternal) as AppCompatSeekBar
@@ -76,6 +80,9 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         this.currentTime = currentTime
         seekBar.progress = currentTime.inWholeSeconds.toInt()
         updateTextViews()
+        if (adIntervals.isNotEmpty()) {
+            invalidate()
+        }
     }
 
     fun setChapters(chapters: Chapters) {
@@ -183,12 +190,21 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         val density = resources.displayMetrics.density
         val trackLeft = (seekBar.left + seekBar.paddingLeft).toFloat()
         val trackRight = (seekBar.right - seekBar.paddingRight).toFloat()
-        val centerY = seekBar.top + seekBar.paddingTop +
+        if (trackRight <= trackLeft) return
+        val trackCenterY = seekBar.top + seekBar.paddingTop +
             (seekBar.height - seekBar.paddingTop - seekBar.paddingBottom) / 2f
-        val thickness = 4f * density
-        val minWidth = 3f * density
+        val trackBottomY = trackCenterY + 2f * density
+        val textTopY = (elapsedTimeText.top + elapsedTimeText.paddingTop).toFloat()
+        val thickness = 3.5f * density
+        val minWidth = 4f * density
+        val markerCenterY = if (textTopY > trackBottomY + thickness) {
+            (trackBottomY + textTopY) / 2f
+        } else {
+            trackBottomY + 4f * density
+        }
         val durationMs = duration.inWholeMilliseconds.toFloat()
         if (durationMs <= 0f) return
+        val currentMs = currentTime.inWholeMilliseconds
 
         fun drawMarker(startMs: Long, endMs: Long) {
             if (endMs <= startMs) return
@@ -197,8 +213,9 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
             val width = (right - left).coerceAtLeast(minWidth)
             val clampedRight = (left + width).coerceAtMost(trackRight)
             val clampedLeft = (clampedRight - width).coerceAtLeast(trackLeft)
-            markerRect.set(clampedLeft, centerY - thickness / 2f, clampedRight, centerY + thickness / 2f)
-            canvas.drawRoundRect(markerRect, thickness / 2f, thickness / 2f, adMarkerPaint)
+            val paint = if (endMs <= currentMs) adMarkerPassedPaint else adMarkerPaint
+            markerRect.set(clampedLeft, markerCenterY - thickness / 2f, clampedRight, markerCenterY + thickness / 2f)
+            canvas.drawRoundRect(markerRect, thickness / 2f, thickness / 2f, paint)
         }
 
         for (interval in adIntervals) {
