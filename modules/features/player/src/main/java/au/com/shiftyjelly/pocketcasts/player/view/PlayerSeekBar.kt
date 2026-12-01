@@ -119,6 +119,8 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
 
         elapsedTimeText.setTextColor(ThemeColor.playerContrast02(theme))
         remainingTimeText.setTextColor(ThemeColor.playerContrast02(theme))
+        adMarkerPaint.color = if (theme.isEInk) 0xFF555555.toInt() else 0xE6FFB300.toInt()
+        invalidate()
     }
 
     private fun setupSeekBar() {
