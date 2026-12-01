@@ -101,34 +101,34 @@ fun ThemedTopAppBar(
     windowInsets: WindowInsets = AppBarDefaults.topAppBarWindowInsets,
     actions: @Composable RowScope.(Color) -> Unit = {},
 ) {
+    val isEInk = MaterialTheme.theme.type.isEInk
+    val dividerColor = MaterialTheme.theme.colors.primaryUi05
     CompositionLocalProvider(
-        LocalRippleConfiguration provides RippleConfiguration(color = iconColor),
+        LocalRippleConfiguration provides if (isEInk) null else RippleConfiguration(color = iconColor),
     ) {
-        TopAppBar(
-            navigationIcon = if (navigationButton != null) {
-                {
-                    NavigationIconButton(
-                        onClick = onNavigationClick ?: {},
-                        navigationButton = navigationButton,
-                        tint = iconColor,
-                    )
-                }
-            } else {
-                null
-            },
-            title = title,
-            actions = { actions(iconColor) },
-            backgroundColor = backgroundColor,
-            elevation = 0.dp,
-            windowInsets = windowInsets,
-            modifier = if (bottomShadow) {
-                modifier
-                    .zIndex(1f)
-                    .shadow(4.dp)
-            } else {
-                modifier
-            },
-        )
+        Column(modifier = if (bottomShadow && !isEInk) modifier.zIndex(1f).shadow(4.dp) else modifier) {
+            TopAppBar(
+                navigationIcon = if (navigationButton != null) {
+                    {
+                        NavigationIconButton(
+                            onClick = onNavigationClick ?: {},
+                            navigationButton = navigationButton,
+                            tint = iconColor,
+                        )
+                    }
+                } else {
+                    null
+                },
+                title = title,
+                actions = { actions(iconColor) },
+                backgroundColor = backgroundColor,
+                elevation = 0.dp,
+                windowInsets = windowInsets,
+            )
+            if (isEInk && bottomShadow) {
+                androidx.compose.material.Divider(color = dividerColor, thickness = 1.dp)
+            }
+        }
     }
 }
 

@@ -221,7 +221,7 @@ private val ThemeType.heartColors
         ThemeType.CLASSIC_LIGHT, ThemeType.ROSE -> redHeart
         ThemeType.INDIGO -> indigoHeart
         ThemeType.DARK_CONTRAST -> grayHeart
-        ThemeType.LIGHT_CONTRAST -> blackHeart
+        ThemeType.LIGHT_CONTRAST, ThemeType.E_INK -> blackHeart
     }
 
 private val blackHeart = Color.Black to Color(0xFF6B7273)

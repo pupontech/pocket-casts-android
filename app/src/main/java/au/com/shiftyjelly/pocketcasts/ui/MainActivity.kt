@@ -1044,7 +1044,7 @@ class MainActivity :
     override fun updateStatusBar() {
         val topFragment = supportFragmentManager.fragments.lastOrNull()
         val color = if (binding.playerBottomSheet.isPlayerOpen) {
-            StatusBarIconColor.Light
+            if (theme.activeTheme.isEInk) StatusBarIconColor.Dark else StatusBarIconColor.Light
         } else if (topFragment is BaseFragment) {
             topFragment.statusBarIconColor
         } else {

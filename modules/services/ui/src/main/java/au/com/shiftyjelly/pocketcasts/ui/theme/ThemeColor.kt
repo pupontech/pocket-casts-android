@@ -2905,6 +2905,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -2936,6 +2939,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -2967,6 +2973,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -2998,6 +3007,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi02SelectedDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -3029,6 +3041,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi02ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -3060,6 +3075,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3091,6 +3109,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3122,6 +3143,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi05DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3153,6 +3177,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi05SelectedDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3184,6 +3211,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryUi06DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3215,6 +3245,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3246,6 +3279,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3277,6 +3313,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -3308,6 +3347,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon02SelectedDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3339,6 +3381,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon02ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3370,6 +3415,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -3401,6 +3449,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryIcon03ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3432,6 +3483,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryText01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3463,6 +3517,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryText02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -3494,6 +3551,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryText02SelectedDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3525,6 +3585,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3556,6 +3619,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -3587,6 +3653,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3618,6 +3687,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField02ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3649,6 +3721,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3680,6 +3755,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryField03ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3711,6 +3789,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3742,6 +3823,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive01HoverDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3773,6 +3857,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3804,6 +3891,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive01DisabledDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF888888.toInt()
         }
     }
 
@@ -3835,6 +3925,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3866,6 +3959,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive02HoverDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -3897,6 +3993,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive02ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -3928,6 +4027,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 primaryInteractive03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -3959,6 +4061,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryUi01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -3990,6 +4095,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryUi02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4021,6 +4129,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryIcon01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4052,6 +4163,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryIcon02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4083,6 +4197,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryText01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4114,6 +4231,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryText02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -4145,6 +4265,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryField01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4176,6 +4299,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryField01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -4207,6 +4333,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryInteractive01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4238,6 +4367,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryInteractive01HoverDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4269,6 +4401,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 secondaryInteractive01ActiveDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4300,6 +4435,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4331,6 +4469,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4362,6 +4503,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi03DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4393,6 +4537,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi04DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4424,6 +4571,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi05DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4455,6 +4605,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastUi06DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4486,6 +4639,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastIcon01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4517,6 +4673,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastIcon02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4548,6 +4707,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastIcon03DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4579,6 +4741,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastText01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4610,6 +4775,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastText02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -4641,6 +4809,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4672,6 +4843,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive01ActiveDarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4703,6 +4877,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4734,6 +4911,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive03DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4765,6 +4945,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive03ActiveDarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4796,6 +4979,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive04DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -4827,6 +5013,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastInteractive05DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4858,6 +5047,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastOndarkDarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4889,6 +5081,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 podcastOnlightDarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4920,6 +5115,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterUi01DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4951,6 +5149,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterUi02DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -4982,6 +5183,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterUi03DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5013,6 +5217,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterUi04DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5044,6 +5251,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterIcon01DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5075,6 +5285,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterIcon02DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5106,6 +5319,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterText01DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5137,6 +5353,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterText02DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5168,6 +5387,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive01DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5199,6 +5421,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive01ActiveDarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5230,6 +5455,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive02DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5261,6 +5489,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive03DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5292,6 +5523,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive03ActiveDarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5323,6 +5557,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive04DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5354,6 +5591,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive05DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5385,6 +5625,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filterInteractive06DarkContrast(filterColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5416,6 +5659,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5447,6 +5693,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5478,6 +5727,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5509,6 +5761,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5540,6 +5795,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support05DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5571,6 +5829,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support06DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5602,6 +5863,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support07DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -5633,6 +5897,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support08DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5664,6 +5931,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support09DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5695,6 +5965,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 support10DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5726,6 +5999,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerBackground01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -5757,6 +6033,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerBackground02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -5788,6 +6067,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight01DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5819,6 +6101,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight02DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5850,6 +6135,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight03DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5881,6 +6169,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight04DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5912,6 +6203,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight05DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5943,6 +6237,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight06DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -5974,6 +6271,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerHighlight07DarkContrast(podcastColor)
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6005,6 +6305,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6036,6 +6339,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF222222.toInt()
         }
     }
 
@@ -6067,6 +6373,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF333333.toInt()
         }
     }
 
@@ -6098,6 +6407,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF555555.toInt()
         }
     }
 
@@ -6129,6 +6441,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast05DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFCCCCCC.toInt()
         }
     }
 
@@ -6160,6 +6475,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 playerContrast06DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -6191,6 +6509,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 contrast01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -6222,6 +6543,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 contrast02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFFFFFFF.toInt()
         }
     }
 
@@ -6253,6 +6577,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 contrast03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFE6E6E6.toInt()
         }
     }
 
@@ -6284,6 +6611,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 contrast04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFFCCCCCC.toInt()
         }
     }
 
@@ -6315,6 +6645,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6346,6 +6679,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6377,6 +6713,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6408,6 +6747,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6439,6 +6781,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter05DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6470,6 +6815,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter06DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6501,6 +6849,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter07DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6532,6 +6883,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter08DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6563,6 +6917,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter09DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6594,6 +6951,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter10DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6625,6 +6985,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter11DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6656,6 +7019,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 filter12DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6687,6 +7053,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 veilDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0x80000000.toInt()
         }
     }
 
@@ -6718,6 +7087,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient01ADarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6749,6 +7121,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient01EDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6780,6 +7155,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient02ADarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6811,6 +7189,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient02EDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6842,6 +7223,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient03ADarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6873,6 +7257,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient03EDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6904,6 +7291,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient04ADarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6935,6 +7325,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient04EDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6966,6 +7359,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient05ADarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -6997,6 +7393,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 gradient05EDarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7028,6 +7427,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 imageFilter01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0x00FFFFFF.toInt()
         }
     }
 
@@ -7059,6 +7461,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 imageFilter02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0x00FFFFFF.toInt()
         }
     }
 
@@ -7090,6 +7495,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 imageFilter03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0x00FFFFFF.toInt()
         }
     }
 
@@ -7121,6 +7529,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 imageFilter04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0x00FFFFFF.toInt()
         }
     }
 
@@ -7152,6 +7563,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category01DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7183,6 +7597,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category02DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7214,6 +7631,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category03DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7245,6 +7665,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category04DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7276,6 +7699,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category05DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7307,6 +7733,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category06DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7338,6 +7767,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category07DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7369,6 +7801,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category08DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7400,6 +7835,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category09DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7431,6 +7869,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category10DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7462,6 +7903,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category11DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7493,6 +7937,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category12DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7524,6 +7971,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category13DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7555,6 +8005,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category14DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7586,6 +8039,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category15DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7617,6 +8073,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category16DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7648,6 +8107,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category17DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7679,6 +8141,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category18DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 
@@ -7710,6 +8175,9 @@ object ThemeColor {
 
             Theme.ThemeType.DARK_CONTRAST ->
                 category19DarkContrast
+
+            Theme.ThemeType.E_INK ->
+                0xFF000000.toInt()
         }
     }
 }
