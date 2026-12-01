@@ -41,7 +41,8 @@ class ShelfFragment : BaseFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ) = contentWithoutConsumedInsets {
-        AppTheme(Theme.ThemeType.DARK) {
+        val shelfTheme = if (theme.activeTheme.isEInk) Theme.ThemeType.E_INK else Theme.ThemeType.DARK
+        AppTheme(shelfTheme) {
             ShelfRearrangeActionsPage(
                 theme = theme,
                 shelfViewModel = shelfViewModel,
