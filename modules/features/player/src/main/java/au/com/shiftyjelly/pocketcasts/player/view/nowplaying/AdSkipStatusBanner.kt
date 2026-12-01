@@ -12,9 +12,20 @@ import androidx.compose.ui.unit.dp
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH40
 import au.com.shiftyjelly.pocketcasts.compose.components.TextP50
+import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
+import au.com.shiftyjelly.pocketcasts.utils.toHhMmSs
+import kotlin.math.roundToLong
+import kotlin.time.Duration.Companion.milliseconds
 import au.com.shiftyjelly.pocketcasts.localization.R as LR
+
+internal data class AdSkipTimeContext(
+    val positionMs: Long = 0L,
+    val playbackSpeed: Double = 1.0,
+    val adjustRemainingTimeDuration: Boolean = false,
+    val chapters: Chapters = Chapters(),
+)
 
 @Composable
 internal fun AdSkipStatusBanner(
@@ -22,6 +33,7 @@ internal fun AdSkipStatusBanner(
     playerColors: PlayerColors,
     onSkipClick: (AdSkipInterval) -> Unit,
     onUndoClick: () -> Unit,
+    timeContext: AdSkipTimeContext = AdSkipTimeContext(),
 ) {
     when (status) {
         AdSkipUiStatus.Hidden -> Unit
@@ -50,7 +62,12 @@ internal fun AdSkipStatusBanner(
         }
 
         is AdSkipUiStatus.AutoSkipped -> {
-            val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
+            val adjustedMs = adjustAdDurationMs(
+                rawDurationMs = status.interval.endMs - status.interval.startMs,
+                playbackSpeed = timeContext.playbackSpeed,
+                adjustRemainingTimeDuration = timeContext.adjustRemainingTimeDuration,
+            )
+            val durationLabel = formatAdDuration(adjustedMs)
             TextButton(
                 onClick = onUndoClick,
                 shape = RoundedCornerShape(20.dp),
@@ -69,7 +86,12 @@ internal fun AdSkipStatusBanner(
         }
 
         is AdSkipUiStatus.AdDetected -> {
-            val durationLabel = formatAdTime(status.interval.endMs - status.interval.startMs)
+            val adjustedMs = adjustAdDurationMs(
+                rawDurationMs = status.interval.endMs - status.interval.startMs,
+                playbackSpeed = timeContext.playbackSpeed,
+                adjustRemainingTimeDuration = timeContext.adjustRemainingTimeDuration,
+            )
+            val durationLabel = formatAdDuration(adjustedMs)
             TextButton(
                 onClick = { onSkipClick(status.interval) },
                 shape = RoundedCornerShape(20.dp),
@@ -124,20 +146,49 @@ internal fun AdSkipStatusBanner(
 
         is AdSkipUiStatus.Ready -> {
             val nextAdStartMs = status.nextAdStartMs
+            val nextAdCountdownLabel = if (
+                nextAdStartMs != null &&
+                timeContext.adjustRemainingTimeDuration &&
+                nextAdStartMs > timeContext.positionMs
+            ) {
+                val realUntilMs = realTimeUntilAdMs(
+                    positionMs = timeContext.positionMs,
+                    nextAdStartMs = nextAdStartMs,
+                    playbackSpeed = timeContext.playbackSpeed,
+                    adjustRemainingTimeDuration = true,
+                    chapters = timeContext.chapters,
+                )
+                formatAdDuration(realUntilMs)
+            } else {
+                null
+            }
             val text = when {
                 status.adCount == 0 -> stringResource(LR.string.ad_skip_ready_none)
 
+                status.adCount == 1 && nextAdStartMs != null && nextAdCountdownLabel != null -> stringResource(
+                    LR.string.ad_skip_ready_next_one_in,
+                    formatAdTimestamp(nextAdStartMs),
+                    nextAdCountdownLabel,
+                )
+
                 status.adCount == 1 && nextAdStartMs != null -> stringResource(
                     LR.string.ad_skip_ready_next_one,
-                    formatAdTime(nextAdStartMs),
+                    formatAdTimestamp(nextAdStartMs),
                 )
 
                 status.adCount == 1 -> stringResource(LR.string.ad_skip_ready_count_one)
 
+                nextAdStartMs != null && nextAdCountdownLabel != null -> stringResource(
+                    LR.string.ad_skip_ready_next_in,
+                    status.adCount,
+                    formatAdTimestamp(nextAdStartMs),
+                    nextAdCountdownLabel,
+                )
+
                 nextAdStartMs != null -> stringResource(
                     LR.string.ad_skip_ready_next,
                     status.adCount,
-                    formatAdTime(nextAdStartMs),
+                    formatAdTimestamp(nextAdStartMs),
                 )
 
                 else -> stringResource(LR.string.ad_skip_ready_count, status.adCount)
@@ -172,9 +223,53 @@ private fun AdSkipStatusLabel(
     )
 }
 
-private fun formatAdTime(durationMs: Long): String {
+internal fun adjustAdDurationMs(
+    rawDurationMs: Long,
+    playbackSpeed: Double,
+    adjustRemainingTimeDuration: Boolean,
+): Long {
+    val clamped = rawDurationMs.coerceAtLeast(0L)
+    if (!adjustRemainingTimeDuration) return clamped
+    val safeSpeed = playbackSpeed.takeIf { it > 0.0 } ?: 1.0
+    return (clamped / safeSpeed).roundToLong()
+}
+
+internal fun realTimeUntilAdMs(
+    positionMs: Long,
+    nextAdStartMs: Long,
+    playbackSpeed: Double,
+    adjustRemainingTimeDuration: Boolean,
+    chapters: Chapters = Chapters(),
+): Long {
+    val startMs = positionMs.coerceAtLeast(0L)
+    if (nextAdStartMs <= startMs) return 0L
+    val rawDeltaMs = nextAdStartMs - startMs
+    if (!adjustRemainingTimeDuration) return rawDeltaMs
+    val skippedMs = chapters
+        .asSequence()
+        .filter { !it.selected }
+        .sumOf { chapter ->
+            val overlapStart = maxOf(chapter.startTime.inWholeMilliseconds, startMs)
+            val overlapEnd = minOf(chapter.endTime.inWholeMilliseconds, nextAdStartMs)
+            (overlapEnd - overlapStart).coerceAtLeast(0L)
+        }
+    val playableMs = (rawDeltaMs - skippedMs).coerceAtLeast(0L)
+    val safeSpeed = playbackSpeed.takeIf { it > 0.0 } ?: 1.0
+    return (playableMs / safeSpeed).roundToLong()
+}
+
+internal fun formatAdTimestamp(timestampMs: Long): String {
+    return timestampMs.coerceAtLeast(0L).milliseconds.toHhMmSs()
+}
+
+internal fun formatAdDuration(durationMs: Long): String {
     val totalSeconds = (durationMs.coerceAtLeast(0L) + 500L) / 1000L
-    val minutes = totalSeconds / 60L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
-    return "%d:%02d".format(minutes, seconds)
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
 }
