@@ -1,7 +1,12 @@
 package au.com.shiftyjelly.pocketcasts.compose
 
 import android.annotation.SuppressLint
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material.Colors
+import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.LocalRippleConfiguration
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
 import androidx.compose.runtime.Composable
@@ -9,6 +14,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
@@ -36,6 +43,7 @@ fun AppThemeWithBackground(
     }
 }
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun AppTheme(
     themeType: Theme.ThemeType,
@@ -44,12 +52,31 @@ fun AppTheme(
     val colors = themeTypeToColors(themeType)
     val theme = PocketCastsTheme(type = themeType, colors = colors)
 
-    CompositionLocalProvider(LocalColors provides theme) {
-        MaterialTheme(
-            colors = buildMaterialColors(colors, theme.isLight),
-            content = content,
-        )
+    if (themeType.isEInk) {
+        CompositionLocalProvider(
+            LocalColors provides theme,
+            LocalIndication provides NoOpIndication,
+            LocalRippleConfiguration provides null,
+        ) {
+            MaterialTheme(
+                colors = buildMaterialColors(colors, theme.isLight),
+                content = content,
+            )
+        }
+    } else {
+        CompositionLocalProvider(LocalColors provides theme) {
+            MaterialTheme(
+                colors = buildMaterialColors(colors, theme.isLight),
+                content = content,
+            )
+        }
     }
+}
+
+private object NoOpIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = object : Modifier.Node() {}
+    override fun hashCode(): Int = 0
+    override fun equals(other: Any?): Boolean = other === this
 }
 
 @Composable
@@ -63,6 +90,7 @@ fun themeTypeToColors(themeType: Theme.ThemeType) = when (themeType) {
     Theme.ThemeType.ROSE -> ThemeRoseColors
     Theme.ThemeType.LIGHT_CONTRAST -> ThemeLightContrastColors
     Theme.ThemeType.DARK_CONTRAST -> ThemeDarkContrastColors
+    Theme.ThemeType.E_INK -> ThemeEInkColors
 }
 
 @Composable

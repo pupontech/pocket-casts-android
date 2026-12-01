@@ -103,7 +103,7 @@ private val ThemeType.sparkleColors
         ThemeType.CLASSIC_LIGHT, ThemeType.ROSE -> redSparkle
         ThemeType.INDIGO -> indigoSparkle
         ThemeType.DARK_CONTRAST -> graySparkle
-        ThemeType.LIGHT_CONTRAST -> blackSparkle
+        ThemeType.LIGHT_CONTRAST, ThemeType.E_INK -> blackSparkle
     }
 
 private val blackSparkle = Color.Black to Color(0xFF6B7273)

@@ -175,7 +175,21 @@ class Theme @Inject constructor(private val settings: Settings) {
             darkTheme = false,
             isPlus = true,
         ),
+        E_INK(
+            themeSetting = ThemeSetting.E_INK,
+            labelId = LR.string.settings_theme_e_ink,
+            resourceId = R.style.EInk,
+            iconResourceId = IR.drawable.ic_theme_eink,
+            analyticsValue = AppThemeType.LightContrast,
+            toolbarLightIcons = false,
+            backgroundLightIcons = false,
+            darkTheme = false,
+            isPlus = false,
+        ),
         ;
+
+        val isEInk: Boolean
+            get() = this == E_INK
 
         companion object {
             fun fromThemeSetting(themeSetting: ThemeSetting): ThemeType = when (themeSetting) {
@@ -188,6 +202,7 @@ class Theme @Inject constructor(private val settings: Settings) {
                 ThemeSetting.LIGHT_CONTRAST -> Theme.ThemeType.LIGHT_CONTRAST
                 ThemeSetting.ELECTRIC -> Theme.ThemeType.ELECTRIC
                 ThemeSetting.CLASSIC_LIGHT -> Theme.ThemeType.CLASSIC_LIGHT
+                ThemeSetting.E_INK -> Theme.ThemeType.E_INK
             }
         }
     }
@@ -465,7 +480,7 @@ class Theme @Inject constructor(private val settings: Settings) {
             NavigationBarColor.Theme -> activeTheme.backgroundLightIcons
             NavigationBarColor.Dark -> true
             NavigationBarColor.Light -> false
-            is NavigationBarColor.Player -> true
+            is NavigationBarColor.Player -> !activeTheme.isEInk
             is NavigationBarColor.UpNext -> getUpNextTheme(isFullScreen = navigationBarColor.isFullScreen).backgroundLightIcons
             is NavigationBarColor.Color -> navigationBarColor.lightIcons
         }
