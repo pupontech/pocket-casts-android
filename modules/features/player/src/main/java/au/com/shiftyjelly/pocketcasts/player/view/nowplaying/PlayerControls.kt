@@ -149,12 +149,18 @@ private fun SkipButton(
         ),
     )
 
+    val isEInk = MaterialTheme.theme.isEInk
+    val rippleConfig = if (isEInk) {
+        null
+    } else {
+        RippleConfiguration(
+            color = Color.White,
+            rippleAlpha = RippleDefaults.rippleAlpha(Color.White, true),
+        )
+    }
+
     CompositionLocalProvider(
-        LocalRippleConfiguration provides
-            RippleConfiguration(
-                color = Color.White,
-                rippleAlpha = RippleDefaults.rippleAlpha(Color.White, true),
-            ),
+        LocalRippleConfiguration provides rippleConfig,
     ) {
         Box(
             modifier = modifier
@@ -164,15 +170,19 @@ private fun SkipButton(
                     role = Role.Button,
                     onClick = {
                         onClick()
-                        coroutineScope.launch {
-                            lottieAnimatable.animate(composition)
+                        if (!isEInk) {
+                            coroutineScope.launch {
+                                lottieAnimatable.animate(composition)
+                            }
                         }
                     },
                     onLongClick = {
                         onLongClick?.let {
                             it.invoke()
-                            coroutineScope.launch {
-                                lottieAnimatable.animate(composition)
+                            if (!isEInk) {
+                                coroutineScope.launch {
+                                    lottieAnimatable.animate(composition)
+                                }
                             }
                         }
                     },

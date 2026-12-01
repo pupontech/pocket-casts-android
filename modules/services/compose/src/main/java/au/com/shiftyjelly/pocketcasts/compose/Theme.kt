@@ -138,6 +138,7 @@ data class PocketCastsTheme(
 ) {
     val isDark get() = type.darkTheme
     val isLight get() = !isDark
+    val isEInk get() = type.isEInk
 
     @Composable
     fun rememberPlayerColors(): PlayerColors? {
