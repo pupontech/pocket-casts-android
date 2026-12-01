@@ -262,21 +262,30 @@ class AdSkipPlaybackController @Inject constructor(
         val startHintMs = playbackState.positionMs.toLong().coerceAtLeast(0L)
         adSkipAnalysisJob = currentHost.playbackScope.launch {
             try {
-                val fastIntervals = adSkipAnalysis.fastIntervals(
+                val fastResult = adSkipAnalysis.fastAnalysis(
                     podcastUuid = podcastUuid,
                     episodeUuid = episode.uuid,
                     episodeDurationMs = durationMs,
-                ).filter { it.endMs > it.startMs }
+                )
+                val fastIntervals = fastResult.intervals.filter { it.endMs > it.startMs }
 
                 if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) || sponsorChapterCount.value > 0) {
                     return@launch
                 }
-                if (fastIntervals.isNotEmpty()) {
-                    publishAdIntervals(generation, fastIntervals, finished = localFile == null)
-                }
-                if (localFile == null) {
+                if (localFile == null || fastResult.shouldSkipLocalTranscription) {
+                    if (localFile != null && fastResult.shouldSkipLocalTranscription) {
+                        Timber.i(
+                            "AdSkipPlaybackController: using transcript-first results for %s (generated=%s, intervals=%d); skipping local Vosk",
+                            episode.uuid,
+                            fastResult.transcriptIsGenerated,
+                            fastIntervals.size,
+                        )
+                    }
                     publishAdIntervals(generation, fastIntervals, finished = true)
                     return@launch
+                }
+                if (fastIntervals.isNotEmpty()) {
+                    publishAdIntervals(generation, fastIntervals, finished = false)
                 }
 
                 val voskIntervals = adSkipAnalysis.intervals(
