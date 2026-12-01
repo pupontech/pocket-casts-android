@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish a GitHub Release with the built APK"
+        description: "Publish APK to private releases repo (requires PRIVATE_RELEASES_TOKEN secret)"
         type: boolean
         default: true
+      release_repo:
+        description: "Target private repository for APK releases (owner/repo)"
+        type: string
+        default: "pupontech/pocket-casts-releases"
       release_tag:
         description: "Optional release tag (defaults to v<version>-fork.<run_number>)"
         type: string
@@ -18,11 +22,9 @@ on:
   push:
     branches:
       - personal/daily-driver
-    tags:
-      - "v*-fork.*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -69,15 +71,18 @@ jobs:
             MINIFIED="true"
           fi
           TAG="${{ inputs.release_tag }}"
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          elif [ -z "$TAG" ]; then
+          if [ -z "$TAG" ]; then
             TAG="v${VERSION_NAME}-fork.${GITHUB_RUN_NUMBER}"
+          fi
+          RELEASE_REPO="${{ inputs.release_repo }}"
+          if [ -z "$RELEASE_REPO" ]; then
+            RELEASE_REPO="pupontech/pocket-casts-releases"
           fi
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "minified=${MINIFIED}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_repo=${RELEASE_REPO}" >> "$GITHUB_OUTPUT"
           SUFFIX="debugProd"
           if [ "$MINIFIED" = "true" ]; then
             SUFFIX="debugProd-minified"
@@ -100,13 +105,18 @@ jobs:
         with:
           name: ${{ steps.meta.outputs.apk_name }}
           path: ${{ steps.meta.outputs.apk_name }}
-          retention-days: 30
+          retention-days: 14
 
-      - name: Publish GitHub Release
-        if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || startsWith(github.ref, 'refs/tags/v')
+      - name: Publish Release to Private Releases Repo
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "PRIVATE_RELEASES_TOKEN secret is not configured; skipping private release publish. Download the APK from workflow artifacts or add a fine-grained PAT scoped to ${{ steps.meta.outputs.release_repo }}."
+            exit 0
+          fi
+          TARGET_REPO="${{ steps.meta.outputs.release_repo }}"
           TAG="${{ steps.meta.outputs.tag }}"
           APK="${{ steps.meta.outputs.apk_name }}"
           SIGNING_NOTE="debug.keystore (compatible with existing debugProd installs)"
@@ -114,20 +124,21 @@ jobs:
             SIGNING_NOTE="personal fork release keystore"
           fi
           NOTES=$(cat <<EOF
-          ## Pocket Casts v${{ steps.meta.outputs.version_name }} — E-Ink & Local/AI Ad-Skipping Fork
+          ## Pocket Casts v${{ steps.meta.outputs.version_name }} — Personal E-Ink & Local/AI Ad-Skipping Build
 
-          Built from \`personal/daily-driver\` (\`${{ steps.meta.outputs.short_sha }}\`):
+          Built from \`${{ github.repository }}\` (\`personal/daily-driver\`, \`${{ steps.meta.outputs.short_sha }}\`):
           - **E-Ink Theme** (\`feature/e-ink-theme\`): Pure \`#FFFFFF\`/\`#000000\` high-contrast palette, zero shadows/tints, Lottie & ripple animation suppression.
           - **Local + AI Ad Skipping** (\`feature/local-ad-skipping\`): Transcript-first detection (skips local Vosk when Pocket Casts provides a full timed transcript), parallel Vosk fallback, acoustic silence snapping, sponsor-chapter Undo, optional BYOK LLM classifier, per-podcast modes, and seekbar markers.
           - **Build**: \`debugProd\` (production Pocket Casts servers, \`.debug\` app ID for side-by-side install), R8 minified: \`${{ steps.meta.outputs.minified }}\`, signed with ${SIGNING_NOTE}.
           EOF
           )
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
-            gh release edit "$TAG" --notes "$NOTES"
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo "$TARGET_REPO" --clobber
+            gh release edit "$TAG" --repo "$TARGET_REPO" --notes "$NOTES"
           else
             gh release create "$TAG" "$APK" \
-              --target personal/daily-driver \
+              --repo "$TARGET_REPO" \
+              --target main \
               --title "Pocket Casts v${{ steps.meta.outputs.version_name }} — E-Ink & Ad Skipping (${TAG})" \
               --notes "$NOTES"
           fi

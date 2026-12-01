@@ -89,11 +89,16 @@ git push --force-with-lease fork personal/daily-driver
 ./gradlew :app:assembleDebugProd -PforkMinify=true
 ```
 
-## Automated CI Releases & Personal Signing (`personal/daily-driver` only)
+## Automated CI & Private Releases (`personal/daily-driver` only)
 
 Two fork-only GitHub Actions workflows live exclusively on `personal/daily-driver` (never on upstreamable feature branches):
-- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), uploads the artifact, and publishes a GitHub Release on `workflow_dispatch` or `v*-fork.*` tags.
+- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), uploads the workflow artifact, and publishes releases **only to your private releases repo** (`pupontech/pocket-casts-releases`) on `workflow_dispatch` — never publishing public APKs on `pupontech/pocket-casts-android`.
 - **`.github/workflows/upstream-sync-check.yml`**: Runs weekly (or manually) to check how many commits `Automattic/pocket-casts-android:main` is ahead and dry-run tests rebasing `feature/e-ink-theme` and `feature/local-ad-skipping`.
+
+### Private Releases & Obtainium Setup
+1. Create a GitHub fine-grained Personal Access Token scoped **only** to `pupontech/pocket-casts-releases` with `Contents: Read and write`.
+2. Add it as repository secret `PRIVATE_RELEASES_TOKEN` in `pupontech/pocket-casts-android` (**Settings → Secrets and variables → Actions**).
+3. In **Obtainium**, add `https://github.com/pupontech/pocket-casts-releases` with a read-only fine-grained token (`Contents: Read-only` on `pupontech/pocket-casts-releases`) to get automatic updates on your devices privately.
 
 ### Optional Personal Keystore Signing
 By default, `fork-build.gradle` signs `debugProd` with the repo's `debug.keystore` so builds install and upgrade seamlessly out of the box. To sign with your own personal release keystore instead:

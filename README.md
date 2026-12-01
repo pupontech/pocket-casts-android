@@ -78,8 +78,8 @@ git checkout personal/daily-driver && git merge main feature/e-ink-theme feature
 
 ## Install & Build
 
-### Prebuilt APK & Automatic Updates (Obtainium)
-Download the latest R8-minified `debugProd` APK from **[GitHub Releases](https://github.com/pupontech/pocket-casts-android/releases)**, or add `https://github.com/pupontech/pocket-casts-android` to **[Obtainium](https://github.com/ImranR98/Obtainium)** to receive automatic update notifications whenever a new release is built by GitHub Actions (`.github/workflows/fork-release.yml`).
+### Prebuilt APKs
+This repository is **source-only** (no public APKs are distributed here to respect Pocket Casts' trademark and service terms). Build from source below, or run `.github/workflows/fork-release.yml` to publish private personal builds to a private releases repository.
 
 ### Build & Test from Source
 ```bash
