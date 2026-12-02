@@ -1,12 +1,50 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DecoderBudget
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SilenceDetector
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadedAudioTranscriberTest {
+    @Test
+    fun `playback gets the next shared decoder and cancellation releases capacity`() = runTest {
+        val budget = DecoderBudget(3)
+        val release = CompletableDeferred<Unit>()
+        var active = 0
+        val order = mutableListOf<String>()
+        val running = List(3) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                budget.withDecoder(background = true) {
+                    active++
+                    try {
+                        release.await()
+                    } finally {
+                        active--
+                    }
+                }
+            }
+        }
+        val queued = listOf(true, false).map { background ->
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                budget.withDecoder(background) {
+                    assertEquals(2, active)
+                    order += if (background) "download" else "playback"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), order)
+        running.first().cancel()
+        queued.forEach { it.join() }
+        assertEquals(listOf("playback", "download"), order)
+        release.complete(Unit)
+    }
+
     @Test
     fun `silence detector finds a contiguous low energy run of at least five hundred ms`() {
         val detector = SilenceDetector(timelineOffsetMs = 0L)

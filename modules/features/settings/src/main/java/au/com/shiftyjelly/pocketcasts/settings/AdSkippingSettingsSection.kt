@@ -76,6 +76,7 @@ internal fun AdSkippingSettingsSection(
             enabled = isAdSkipEnabled,
             onSave = { enabled ->
                 FeatureFlag.setEnabled(Feature.LOCAL_AD_AUTO_SKIP, enabled)
+                playbackManager.refreshAdSkipAnalysis()
             },
         )
         LocalAdSkippingModelStatusRow(
@@ -97,6 +98,8 @@ internal fun AdSkippingSettingsSection(
             if (llmConfig.enabled) {
                 LlmConfigRows(
                     llmConfig = llmConfig,
+                    onSelectProvider = adSkipPreferences::selectProvider,
+                    onSelectEndpoint = adSkipPreferences::selectCustomEndpoint,
                     onSave = { config ->
                         adSkipPreferences.setLlmConfig(config)
                         playbackManager.refreshAdSkipAnalysis()
@@ -180,25 +183,26 @@ private fun LlmEnabledRow(
 @Composable
 private fun LlmConfigRows(
     llmConfig: LlmConfig,
+    onSelectProvider: (LlmProvider) -> Unit,
+    onSelectEndpoint: (String) -> Unit,
     onSave: (LlmConfig) -> Unit,
 ) {
     Column {
         LlmProviderRow(
             provider = llmConfig.provider,
-            onSave = { provider -> onSave(llmConfig.copy(provider = provider)) },
-        )
-        LlmApiKeyRow(
-            apiKey = llmConfig.apiKey,
-            onSave = { apiKey -> onSave(llmConfig.copy(apiKey = apiKey)) },
-        )
-        LlmModelRow(
-            llmConfig = llmConfig,
-            onSave = { model -> onSave(llmConfig.copy(model = model)) },
+            onSave = onSelectProvider,
         )
         if (llmConfig.provider == LlmProvider.CUSTOM) {
-            LlmBaseUrlRow(
-                baseUrl = llmConfig.baseUrl,
-                onSave = { baseUrl -> onSave(llmConfig.copy(baseUrl = baseUrl)) },
+            LlmBaseUrlRow(baseUrl = llmConfig.baseUrl, onSave = onSelectEndpoint)
+        }
+        if (llmConfig.resolvedBaseUrl.isNotEmpty()) {
+            LlmApiKeyRow(
+                apiKey = llmConfig.apiKey,
+                onSave = { apiKey -> onSave(llmConfig.copy(apiKey = apiKey)) },
+            )
+            LlmModelRow(
+                llmConfig = llmConfig,
+                onSave = { model -> onSave(llmConfig.copy(model = model)) },
             )
         }
     }
@@ -311,7 +315,7 @@ private fun LlmBaseUrlRow(
                 keyboardType = KeyboardType.Uri,
                 onConfirm = { value -> onSave(value.trim()) },
                 onDismissRequest = { showDialog = false },
-                isSaveEnabled = { it.isBlank() || it.trim().startsWith("https://") },
+                isSaveEnabled = { it.isBlank() || LlmConfig.isValidEndpoint(it.trim()) },
             )
         }
     }

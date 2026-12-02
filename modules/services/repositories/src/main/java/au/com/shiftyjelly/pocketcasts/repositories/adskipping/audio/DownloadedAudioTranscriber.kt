@@ -25,9 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.vosk.Model
@@ -70,6 +68,7 @@ object DownloadedAudioTranscriber {
         val primaryEndMs: Long get() = primaryEndUs / 1000L
     }
 
+    private val decoderBudget = DecoderBudget(MAX_CONCURRENT_CHUNKS)
     private val modelLock = Any()
     private var cachedModelPath: String? = null
     private var cachedModel: Model? = null
@@ -130,9 +129,11 @@ object DownloadedAudioTranscriber {
         onTranscribeStarted()
         try {
             val model = obtainModel(modelDir)
-            transcribeSingleStream(source, model, onProgress) { segments, _ ->
-                onPartialSegments(segments)
-            }.segments
+            decoderBudget.withDecoder(background = false) {
+                transcribeSingleStream(source, model, onProgress) { segments, _ ->
+                    onPartialSegments(segments)
+                }.segments
+            }
         } finally {
             onTranscribeFinished()
         }
@@ -146,6 +147,7 @@ object DownloadedAudioTranscriber {
         file: File,
         modelDir: File,
         startHintMs: Long = 0L,
+        background: Boolean = false,
         onProgress: (Int) -> Unit = {},
         onPartialSegments: (segments: List<AdSpeechSegment>, silenceRangesMs: List<LongRange>) -> Unit = { _, _ -> },
     ): TranscriptionResult = withContext(Dispatchers.IO) {
@@ -157,8 +159,8 @@ object DownloadedAudioTranscriber {
         try {
             val model = obtainModel(modelDir)
             if (durationUs < MIN_CHUNKED_DURATION_US) {
-                return@withContext file.inputStream().use { input ->
-                    transcribeSingleStream(input.fd, model, onProgress, onPartialSegments)
+                return@withContext decoderBudget.withDecoder(background) {
+                    file.inputStream().use { input -> transcribeSingleStream(input.fd, model, onProgress, onPartialSegments) }
                 }
             }
             return@withContext transcribeChunked(
@@ -166,6 +168,7 @@ object DownloadedAudioTranscriber {
                 model = model,
                 startHintMs = startHintMs,
                 durationUs = durationUs,
+                background = background,
                 onProgress = onProgress,
                 onPartialSegments = onPartialSegments,
             )
@@ -200,12 +203,12 @@ object DownloadedAudioTranscriber {
         model: Model,
         startHintMs: Long,
         durationUs: Long,
+        background: Boolean,
         onProgress: (Int) -> Unit,
         onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
     ): TranscriptionResult = coroutineScope {
         val chunks = buildChunks(durationUs)
         val order = playheadFirstOrder(chunks, startHintMs)
-        val semaphore = Semaphore(MAX_CONCURRENT_CHUNKS)
         val emitLock = Mutex()
         val segmentsByChunk = ConcurrentHashMap<Int, List<AdSpeechSegment>>()
         val silenceByChunk = ConcurrentHashMap<Int, List<LongRange>>()
@@ -248,21 +251,26 @@ object DownloadedAudioTranscriber {
             }
         }
 
-        order.map { index ->
+        val next = AtomicInteger()
+        List(minOf(MAX_CONCURRENT_CHUNKS, order.size)) {
             async(Dispatchers.IO) {
-                val chunk = chunks[index]
-                val isLastChunk = index == chunks.lastIndex
-                semaphore.withPermit {
-                    val result = decodeChunk(
-                        file = file,
-                        model = model,
-                        decodeStartUs = chunk.decodeStartUs,
-                        decodeEndUs = chunk.decodeEndUs,
-                        primaryStartUs = chunk.primaryStartUs,
-                        primaryEndUs = chunk.primaryEndUs,
-                        isLastChunk = isLastChunk,
-                        onDecodedPrimaryUs = { decodedUs -> reportChunkProgress(index, decodedUs) },
-                    )
+                while (true) {
+                    val slot = next.getAndIncrement()
+                    if (slot >= order.size) break
+                    val index = order[slot]
+                    val chunk = chunks[index]
+                    val result = decoderBudget.withDecoder(background) {
+                        decodeChunk(
+                            file = file,
+                            model = model,
+                            decodeStartUs = chunk.decodeStartUs,
+                            decodeEndUs = chunk.decodeEndUs,
+                            primaryStartUs = chunk.primaryStartUs,
+                            primaryEndUs = chunk.primaryEndUs,
+                            isLastChunk = index == chunks.lastIndex,
+                            onDecodedPrimaryUs = { decodedUs -> reportChunkProgress(index, decodedUs) },
+                        )
+                    }
                     segmentsByChunk[index] = result.segments
                     silenceByChunk[index] = result.silenceRangesMs
                     completed += index

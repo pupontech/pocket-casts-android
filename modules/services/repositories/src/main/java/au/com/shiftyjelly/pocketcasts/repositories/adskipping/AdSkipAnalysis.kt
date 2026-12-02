@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.encodeUtf8
 import timber.log.Timber
 
 @Singleton
@@ -43,6 +44,7 @@ class AdSkipAnalysis @Inject constructor(
     private val adSkipPreferences: AdSkipPreferences,
 ) {
     private val registry = ConcurrentHashMap<String, ActiveScan>()
+    private val transcriptCache by lazy { TranscriptClassificationCache(cacheDirectory(), MAX_CACHE_ENTRIES) }
     private val backgroundMutex = Mutex()
     private val foregroundActive = MutableStateFlow(0)
 
@@ -124,27 +126,25 @@ class AdSkipAnalysis @Inject constructor(
             episodeUuid = episodeUuid,
         ) ?: return TranscriptAdResult.Empty
 
-        val fp = fingerprintTimingManager.get().takeIf { it.activeEpisodeUuid == episodeUuid }
-        val segments = EpisodeTranscriptAdSource.extractTimedSegments(
-            entries = transcript.entries,
-            mapSecondsToPlaybackMs = fp?.let { timing -> { seconds -> timing.playbackTimeMs(seconds)?.toLong() } },
-        )
+        val segments = EpisodeTranscriptAdSource.extractTimedSegments(transcript.entries)
         if (segments.isEmpty()) return TranscriptAdResult.Empty
 
+        val config = adSkipPreferences.getLlmConfig()
+        val key = transcriptCacheKey(episodeUuid, segments, config)
+        val referenceIntervals = transcriptCache.getOrClassify(key) {
+            if (config.isConfigured) llmAdClassifier.classify(segments, config) else AdDetector.detect(segments)
+        } ?: AdDetector.detect(segments)
+
+        val timing = fingerprintTimingManager.get()
+        fun playbackTime(referenceMs: Long): Long = if (timing.activeEpisodeUuid == episodeUuid) timing.playbackTimeMs(referenceMs / 1000.0)?.toLong() ?: referenceMs else referenceMs
+
         val hasFullCoverage = EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments, episodeDurationMs)
-        val llmResult = llmAdClassifier.classify(segments)
-        val intervals = if (llmResult != null) {
-            Timber.i(
-                "AdSkipAnalysis: LLM transcript pre-pass for %s -> %d interval(s)",
-                episodeUuid,
-                llmResult.size,
-            )
-            llmResult
-        } else {
-            AdDetector.detect(segments)
-        }
         return TranscriptAdResult(
-            intervals = intervals,
+            intervals = referenceIntervals.mapNotNull { interval ->
+                val start = playbackTime(interval.startMs)
+                val end = playbackTime(interval.endMs)
+                if (end > start) interval.copy(startMs = start, endMs = end) else null
+            },
             hasFullTimedTranscript = hasFullCoverage,
             isGenerated = transcript.isGenerated,
         )
@@ -166,7 +166,8 @@ class AdSkipAnalysis @Inject constructor(
         startHintMs: Long = 0L,
     ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
         cleanupLegacyCachesOnce()
-        val cacheKey = cacheKeyFor(fastAdSkipFingerprint(file))
+        val config = adSkipPreferences.getLlmConfig()
+        val cacheKey = audioCacheKey(file, config)
         val cacheEntry = cacheFileFor(cacheKey)
         val cached = AdSkipCache.read(cacheEntry)
         if (cached != null) {
@@ -177,7 +178,7 @@ class AdSkipAnalysis @Inject constructor(
 
         foregroundActive.update { it + 1 }
         try {
-            scanInternal(file, cacheKey, startHintMs, onProgress, onPartialIntervals)
+            scanInternal(file, cacheKey, config, background = false, startHintMs, onProgress, onPartialIntervals)
         } finally {
             foregroundActive.update { it - 1 }
         }
@@ -187,19 +188,22 @@ class AdSkipAnalysis @Inject constructor(
     suspend fun backgroundScan(file: File): List<AdSkipInterval> = withContext(Dispatchers.IO) {
         cleanupLegacyCachesOnce()
         if (!file.isFile || !file.canRead()) return@withContext emptyList()
-        val cacheKey = cacheKeyFor(fastAdSkipFingerprint(file))
+        val config = adSkipPreferences.getLlmConfig()
+        val cacheKey = audioCacheKey(file, config)
         if (AdSkipCache.read(cacheFileFor(cacheKey)) != null) return@withContext emptyList()
         if (registry[cacheKey]?.result?.isActive == true) return@withContext emptyList()
 
         backgroundMutex.withLock {
             foregroundActive.first { it == 0 }
-            scanInternal(file, cacheKey, startHintMs = 0L, onProgress = {}, onPartialIntervals = {})
+            scanInternal(file, cacheKey, config, background = true, startHintMs = 0L, onProgress = {}, onPartialIntervals = {})
         }
     }
 
     private suspend fun scanInternal(
         file: File,
         cacheKey: String,
+        config: LlmConfig,
+        background: Boolean,
         startHintMs: Long,
         onProgress: (Int) -> Unit,
         onPartialIntervals: (List<AdSkipInterval>) -> Unit,
@@ -223,6 +227,8 @@ class AdSkipAnalysis @Inject constructor(
             val intervals = performScan(
                 file = file,
                 cacheKey = cacheKey,
+                config = config,
+                background = background,
                 startHintMs = startHintMs,
                 progress = progress,
                 partials = partials,
@@ -245,6 +251,8 @@ class AdSkipAnalysis @Inject constructor(
     private suspend fun performScan(
         file: File,
         cacheKey: String,
+        config: LlmConfig,
+        background: Boolean,
         startHintMs: Long,
         progress: MutableStateFlow<Int>,
         partials: MutableSharedFlow<List<AdSkipInterval>>,
@@ -274,6 +282,7 @@ class AdSkipAnalysis @Inject constructor(
         val transcript = DownloadedAudioTranscriber.transcribe(
             file = file,
             modelDir = modelDir,
+            background = background,
             startHintMs = startHintMs,
             onProgress = { reportProgress(it) },
             onPartialSegments = { segments, silenceRangesMs ->
@@ -281,7 +290,7 @@ class AdSkipAnalysis @Inject constructor(
                 if (detected.isNotEmpty()) reportPartials(detected)
             },
         )
-        val llmDetected = llmAdClassifier.classify(transcript.segments)
+        val llmDetected = llmAdClassifier.classify(transcript.segments, config)
         val detected = llmDetected ?: AdDetector.detect(transcript.segments, transcript.silenceRangesMs)
         Timber.i(
             "AdSkipAnalysis: transcribed %s (%d words, %d silences, source=%s) -> %d interval(s): %s",
@@ -297,12 +306,7 @@ class AdSkipAnalysis @Inject constructor(
         return detected
     }
 
-    private fun cacheKeyFor(fingerprint: String): String {
-        val llm = adSkipPreferences.getLlmConfig()
-        if (!llm.isConfigured) return fingerprint
-        val modelHash = llm.resolvedModel.hashCode().toUInt().toString(16)
-        return "$fingerprint-llm-${llm.provider.name.lowercase()}-$modelHash"
-    }
+    private fun audioCacheKey(file: File, config: LlmConfig): String = "audio-v2-${fastAdSkipFingerprint(file)}-${classifierIdentity(config).encodeUtf8().sha256().hex()}"
 
     private suspend fun attachTo(
         scan: ActiveScan,
@@ -358,11 +362,7 @@ internal fun mergeAdSkipIntervals(intervals: List<AdSkipInterval>): List<AdSkipI
     for (interval in sorted) {
         val previous = merged.lastOrNull()
         if (previous != null && interval.startMs <= previous.endMs) {
-            merged[merged.lastIndex] = AdSkipInterval(
-                startMs = previous.startMs,
-                endMs = maxOf(previous.endMs, interval.endMs),
-                hasReturnCue = previous.hasReturnCue || interval.hasReturnCue,
-            )
+            merged[merged.lastIndex] = previous.union(interval)
         } else {
             merged += interval
         }
@@ -400,11 +400,17 @@ internal object AdSkipCache {
     fun read(entry: File): List<AdSkipInterval>? {
         if (!entry.isFile) return null
         if (entry.length() < 4) return null
-        return DataInputStream(entry.inputStream().buffered()).use { input ->
-            val count = input.readInt()
-            if (count < 0 || entry.length() != 4L + count * 17L) return null
-            List(count) { AdSkipInterval(input.readLong(), input.readLong(), input.readBoolean()) }
+        return try {
+            readIntervals(entry)
+        } catch (_: java.io.IOException) {
+            null
         }
+    }
+
+    private fun readIntervals(entry: File): List<AdSkipInterval>? = DataInputStream(entry.inputStream().buffered()).use { input ->
+        val count = input.readInt()
+        if (count < 0 || entry.length() != 4L + count * 17L) return@use null
+        List(count) { AdSkipInterval(input.readLong(), input.readLong(), input.readBoolean()) }
     }
 
     fun write(entry: File, intervals: List<AdSkipInterval>) {
@@ -427,7 +433,7 @@ internal object AdSkipCache {
     }
 
     fun prune(directory: File, maxEntries: Int) {
-        val files = directory.listFiles() ?: return
+        val files = directory.listFiles { file -> file.isFile && !file.name.endsWith(".tmp") } ?: return
         if (files.size <= maxEntries) return
         files.sortedByDescending { it.lastModified() }
             .drop(maxEntries)

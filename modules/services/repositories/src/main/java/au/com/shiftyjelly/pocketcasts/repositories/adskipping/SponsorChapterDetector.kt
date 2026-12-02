@@ -46,21 +46,19 @@ object SponsorChapterDetector {
      * Marks sponsor chapters as deselected so Pocket Casts' chapter skipping jumps past them.
      * Never deselects every chapter in an episode.
      */
-    fun deselectSponsorChapters(chapters: Chapters): Pair<Chapters, Int> {
-        if (chapters.isEmpty()) return chapters to 0
-        val sponsorIndices = chapters.mapIndexedNotNull { index, chapter ->
-            index.takeIf { isSkippableSponsorChapter(chapter) }
-        }.toSet()
-        if (sponsorIndices.isEmpty() || sponsorIndices.size == chapters.size) {
-            return chapters to 0
-        }
-        val updated = chapters.mapIndexed { index, chapter ->
-            if (index in sponsorIndices) chapter.copy(selected = false) else chapter
-        }
+    fun deselectSponsorChapters(chapters: Chapters, suppressed: Set<Int> = emptySet()): Pair<Chapters, Int> {
+        val sponsors = sponsorChapters(chapters).filter { it.index !in suppressed }
+        if (sponsors.isEmpty()) return chapters to 0
+        val indices = sponsors.map { it.index }.toSet()
         return Chapters(
-            items = updated,
+            items = chapters.map { if (it.index in indices) it.copy(selected = false) else it },
             hasHiddenGeneratedChapters = chapters.hasHiddenGeneratedChapters,
-        ) to sponsorIndices.size
+        ) to sponsors.size
+    }
+
+    internal fun sponsorChapters(chapters: Chapters): List<Chapter> {
+        if (chapters.none { it.selected && !isSkippableSponsorChapter(it) }) return emptyList()
+        return chapters.filter { it.selected && isSkippableSponsorChapter(it) }
     }
 
     /**
