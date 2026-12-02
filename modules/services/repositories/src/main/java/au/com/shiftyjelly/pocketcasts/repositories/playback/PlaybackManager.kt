@@ -2085,8 +2085,9 @@ open class PlaybackManager @Inject constructor(
             .distinctUntilChanged()
             .onEach { position ->
                 val currentChapter = effectiveChapters.firstOrNull { position in it }
-                if (currentChapter != null && !currentChapter.selected && pendingChapterSeek == null) {
-                    adSkipController.onChapterAutoSkipped(currentChapter, position.inWholeMilliseconds)
+                if (currentChapter != null && !currentChapter.selected && pendingChapterSeek == null &&
+                    adSkipController.shouldSkipDeselectedChapter(currentChapter, position.inWholeMilliseconds)
+                ) {
                     skipToNextSelectedOrLastChapter()
                 }
             }

@@ -38,15 +38,15 @@ private const val USER_PROMPT_PREFIX = "Classify the ad spans in these numbered,
 
 /**
  * Parses an OpenAI chat-completions response and maps validated start/end index spans back to exact
- * millisecond intervals. Returns an empty list on any malformed input or invalid span.
+ * millisecond intervals. A malformed response returns null so it can be retried.
  */
 internal fun parseAndValidateResponse(
     jsonBody: String,
     utterances: List<NumberedUtterance>,
-): List<AdSkipInterval> {
-    if (utterances.isEmpty()) return emptyList()
-    val content = extractMessageContent(jsonBody) ?: return emptyList()
-    val spans = runCatching { parseAdSpans(stripCodeFences(content)) }.getOrDefault(emptyList())
+): List<AdSkipInterval>? {
+    if (utterances.isEmpty()) return null
+    val content = extractMessageContent(jsonBody) ?: return null
+    val spans = runCatching { parseAdSpans(stripCodeFences(content)) }.getOrNull() ?: return null
     return toIntervals(spans, utterances)
 }
 
@@ -100,11 +100,7 @@ internal fun mergeIntervals(intervals: List<AdSkipInterval>): List<AdSkipInterva
     for (interval in intervals) {
         val previous = merged.lastOrNull()
         if (previous != null && interval.startMs <= previous.endMs) {
-            merged[merged.lastIndex] = AdSkipInterval(
-                startMs = previous.startMs,
-                endMs = maxOf(previous.endMs, interval.endMs),
-                hasReturnCue = previous.hasReturnCue || interval.hasReturnCue,
-            )
+            merged[merged.lastIndex] = previous.union(interval)
         } else {
             merged += interval
         }
@@ -119,18 +115,16 @@ internal fun mergeIntervals(intervals: List<AdSkipInterval>): List<AdSkipInterva
  * the local [AdDetector].
  */
 @Singleton
-class LlmAdClassifier @Inject constructor(
-    private val preferences: AdSkipPreferences,
-) {
+class LlmAdClassifier @Inject constructor() {
     private val client by lazy {
         OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
     }
 
-    suspend fun classify(segments: List<AdSpeechSegment>): List<AdSkipInterval>? {
-        val config = preferences.getLlmConfig()
+    suspend fun classify(segments: List<AdSpeechSegment>, config: LlmConfig): List<AdSkipInterval>? {
         if (!config.isConfigured) return null
         val ordered = segments
             .filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
@@ -144,8 +138,7 @@ class LlmAdClassifier @Inject constructor(
                 coroutineContext.ensureActive()
                 val local = chunk.mapIndexed { index, utterance -> utterance.copy(index = index) }
                 val responseBody = execute(config, buildPrompt(local)) ?: return@withContext null
-                if (extractMessageContent(responseBody) == null) return@withContext null
-                collected += parseAndValidateResponse(responseBody, local)
+                collected += parseAndValidateResponse(responseBody, local) ?: return@withContext null
             }
             mergeIntervals(collected.sortedBy(AdSkipInterval::startMs))
         }
@@ -266,14 +259,16 @@ private fun stripCodeFences(content: String): String {
 
 private fun parseAdSpans(content: String): List<RawAdSpan> {
     val spans = mutableListOf<RawAdSpan>()
+    var foundAds = false
     JsonReader.of(Buffer().writeUtf8(content)).use { reader ->
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
                 "ads" -> {
+                    foundAds = true
                     reader.beginArray()
                     while (reader.hasNext()) {
-                        readAdSpan(reader)?.let(spans::add)
+                        spans += requireNotNull(readAdSpan(reader))
                     }
                     reader.endArray()
                 }
@@ -283,6 +278,7 @@ private fun parseAdSpans(content: String): List<RawAdSpan> {
         }
         reader.endObject()
     }
+    require(foundAds)
     return spans
 }
 

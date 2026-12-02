@@ -11,6 +11,7 @@ import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.ChapterManager
+import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import dagger.assisted.Assisted
@@ -27,6 +28,7 @@ class AdSkipScanWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val adSkipAnalysis: AdSkipAnalysis,
     private val model: EnglishAdSpeechModel,
+    private val episodeManager: EpisodeManager,
     private val chapterManager: ChapterManager,
     private val adSkipPreferences: AdSkipPreferences,
 ) : CoroutineWorker(context, params) {
@@ -54,7 +56,7 @@ class AdSkipScanWorker @AssistedInject constructor(
                 val fastResult = adSkipAnalysis.fastAnalysis(
                     podcastUuid = podcastUuid,
                     episodeUuid = episodeUuid,
-                    episodeDurationMs = 0L,
+                    episodeDurationMs = episodeManager.findEpisodeByUuid(episodeUuid)?.durationMs?.toLong() ?: 0L,
                 )
                 if (fastResult.shouldSkipLocalTranscription) {
                     Timber.i(

@@ -75,6 +75,9 @@ class AdSkipPlaybackController @Inject constructor(
     @Volatile
     private var latestRawChapters: Chapters = Chapters()
 
+    @Volatile
+    private var chapterSuggestions = emptyList<AdSkipInterval>()
+
     val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
         .map { it?.suggestion }
         .stateIn(applicationScope, SharingStarted.Eagerly, null)
@@ -140,6 +143,7 @@ class AdSkipPlaybackController @Inject constructor(
     fun onEpisodeChanged(episodeUuid: String) {
         observedChaptersEpisodeUuid = episodeUuid
         latestRawChapters = Chapters()
+        chapterSuggestions = emptyList()
         sponsorChapterCount.value = 0
         suppressedSponsorChapterIndices.value = emptySet()
         recentChapterUndo.value = null
@@ -148,8 +152,20 @@ class AdSkipPlaybackController @Inject constructor(
     fun applySponsorChapters(chapters: Chapters): Chapters {
         latestRawChapters = chapters
         val currentEpisode = host?.getCurrentEpisode()
-        val (effectiveChapters, sponsorCount) = if (isAdSkipEnabledFor(currentEpisode)) {
-            deselectSponsorChapters(chapters)
+        val auto = isAutoSkipEnabledFor(currentEpisode)
+        val suggestions = if (!auto && isAdSkipEnabledFor(currentEpisode)) {
+            SponsorChapterDetector.sponsorChapters(chapters).map {
+                AdSkipInterval(it.startTime.inWholeMilliseconds, it.endTime.inWholeMilliseconds, hasReturnCue = true)
+            }
+        } else {
+            emptyList()
+        }
+        if (suggestions != chapterSuggestions) {
+            chapterSuggestions = suggestions
+            clear()
+        }
+        val (effectiveChapters, sponsorCount) = if (auto) {
+            SponsorChapterDetector.deselectSponsorChapters(chapters, suppressedSponsorChapterIndices.value)
         } else {
             chapters to 0
         }
@@ -165,8 +181,18 @@ class AdSkipPlaybackController @Inject constructor(
         return playbackStateEpisodeUuid.isEmpty() || playbackStateEpisodeUuid == observedChaptersEpisodeUuid
     }
 
-    fun onChapterAutoSkipped(chapter: Chapter, skippedFromMs: Long) {
-        if (!SponsorChapterDetector.isSponsorChapter(chapter.title)) return
+    /** A manual deselection follows the normal player behavior. A generated one must still be authorized at seek time. */
+    fun shouldSkipDeselectedChapter(chapter: Chapter, skippedFromMs: Long): Boolean {
+        val raw = latestRawChapters.firstOrNull { it.index == chapter.index && it.startTime == chapter.startTime } ?: return false
+        if (!raw.selected) return true
+        val currentHost = host ?: return false
+        if (!isAutoSkipEnabledFor(currentHost.getCurrentEpisode()) ||
+            !SponsorChapterDetector.isSkippableSponsorChapter(raw) ||
+            raw.index in suppressedSponsorChapterIndices.value ||
+            currentHost.isSleepBoundaryActive() || !currentHost.isPlaying()
+        ) {
+            return false
+        }
         val now = System.currentTimeMillis()
         recentChapterUndo.value = ChapterAutoSkipUndo(
             episodeUuid = host?.getCurrentEpisode()?.uuid.orEmpty(),
@@ -176,6 +202,7 @@ class AdSkipPlaybackController @Inject constructor(
             expiresAtMs = now + AUTO_SKIP_UNDO_WINDOW_MS,
         )
         scheduleUndoExpiry(now + AUTO_SKIP_UNDO_WINDOW_MS)
+        return true
     }
 
     fun effectiveAdSkipMode(episode: BaseEpisode?): PodcastAdSkipMode {
@@ -217,7 +244,6 @@ class AdSkipPlaybackController @Inject constructor(
         val currentPlayer = currentHost.currentPlayer()
         if (!isAdSkipEnabledFor(episode) ||
             sponsorChapterCount.value > 0 ||
-            SponsorChapterDetector.deselectSponsorChapters(latestRawChapters).second > 0 ||
             Util.getAppPlatform(application) != AppPlatform.Phone ||
             isCastConnected || !episode.isAudio || currentPlayer?.isRemote != false
         ) {
@@ -256,6 +282,11 @@ class AdSkipPlaybackController @Inject constructor(
             llmSignature = llmSignature,
             phase = AdSkipPhase.Scanning(0),
         )
+        val suggestions = chapterSuggestions
+        if (suggestions.isNotEmpty()) {
+            publishAdIntervals(generation, suggestions, finished = true)
+            return
+        }
         val podcastUuid = (episode as? PodcastEpisode)?.podcastUuid
         val playbackState = currentHost.currentPlaybackState()
         val durationMs = maxOf(episode.durationMs.toLong(), playbackState.durationMs.toLong())
@@ -335,7 +366,7 @@ class AdSkipPlaybackController @Inject constructor(
             return
         }
         if (episode == null || positionMs < 0) return
-        if (sponsorChapterCount.value > 0 || SponsorChapterDetector.deselectSponsorChapters(latestRawChapters).second > 0) return
+        if (sponsorChapterCount.value > 0) return
         val state = adSkipState.value
         if (state == null) {
             prepare(episode, currentHost.isCastConnected())
@@ -368,6 +399,7 @@ class AdSkipPlaybackController @Inject constructor(
         }
 
         if (activeInterval != null &&
+            activeInterval.hasReturnCue &&
             allowAutoSkip &&
             currentHost.isPlaying() &&
             isAutoSkipEnabledFor(episode) &&
@@ -443,7 +475,7 @@ class AdSkipPlaybackController @Inject constructor(
             val player = currentHost.currentPlayer() ?: return@launch
             val positionMs = player.getCurrentPositionMs()
             val localFile = displayedState.filePath?.let { File(it) }
-            val isCurrentSource = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) &&
+            val isCurrentSource = isAdSkipEnabledFor(episode) &&
                 Util.getAppPlatform(application) == AppPlatform.Phone && !player.isRemote &&
                 displayedState.matches(
                     episodeUuid = episode.uuid,
@@ -533,32 +565,6 @@ class AdSkipPlaybackController @Inject constructor(
                 chapter?.takeIf { System.currentTimeMillis() < it.expiresAtMs }
             }
         }
-    }
-
-    private fun deselectSponsorChapters(chapters: Chapters): Pair<Chapters, Int> {
-        if (chapters.isEmpty()) return chapters to 0
-        val suppressed = suppressedSponsorChapterIndices.value
-        val sponsorIndices = chapters.mapIndexedNotNull { index, chapter ->
-            index.takeIf {
-                chapter.endTime > chapter.startTime &&
-                    SponsorChapterDetector.isSponsorChapter(chapter.title) &&
-                    index !in suppressed
-            }
-        }.toSet()
-        if (sponsorIndices.isEmpty() || sponsorIndices.size == chapters.size) {
-            return chapters to 0
-        }
-        val updated = chapters.mapIndexed { index, chapter ->
-            when {
-                index in sponsorIndices -> chapter.copy(selected = false)
-                index in suppressed -> chapter.copy(selected = true)
-                else -> chapter
-            }
-        }
-        return Chapters(
-            items = updated,
-            hasHiddenGeneratedChapters = chapters.hasHiddenGeneratedChapters,
-        ) to sponsorIndices.size
     }
 
     private fun mergeAdIntervalSources(

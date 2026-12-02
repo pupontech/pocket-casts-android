@@ -57,6 +57,7 @@ class BetaFeaturesViewModel @Inject constructor(
 
     fun setFeatureEnabled(feature: Feature, enabled: Boolean) {
         FeatureFlag.setEnabled(feature, enabled)
+        if (feature == Feature.LOCAL_AD_AUTO_SKIP) playbackManager.refreshAdSkipAnalysis()
         if (feature == Feature.LOCAL_DOWNLOAD_AD_SKIP) {
             if (enabled) {
                 applicationScope.launch {

@@ -1,6 +1,10 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -70,10 +74,47 @@ class AdSkipAnalysisTest {
 
         assertEquals(
             listOf(
-                AdSkipInterval(0, 20_000, hasReturnCue = true),
+                AdSkipInterval(0, 20_000, hasReturnCue = false),
                 AdSkipInterval(30_000, 40_000, hasReturnCue = false),
             ),
             merged,
         )
+    }
+
+    @Test
+    fun `simultaneous scans share classification and persist confirmed empty results`() = runTest {
+        val directory = temporaryFolder.newFolder()
+        val cache = TranscriptClassificationCache(directory, 4)
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val scans = List(2) {
+            async(start = CoroutineStart.UNDISPATCHED) {
+                cache.getOrClassify("key") {
+                    calls++
+                    release.await()
+                    emptyList()
+                }
+            }
+        }
+        release.complete(Unit)
+        for (scan in scans) assertEquals(emptyList<AdSkipInterval>(), scan.await())
+        assertEquals(1, calls)
+        val reopened = TranscriptClassificationCache(directory, 4)
+        assertEquals(emptyList<AdSkipInterval>(), reopened.getOrClassify("key") { error("Cache miss") })
+        assertNull(reopened.getOrClassify("failure") { null })
+        assertEquals(emptyList<AdSkipInterval>(), reopened.getOrClassify("failure") { emptyList() })
+    }
+
+    @Test
+    fun `transcript identity tracks content times model and endpoint without using the secret`() {
+        val config = LlmConfig(true, LlmProvider.CUSTOM, "secret", "https://a.example/chat", "model")
+        val speech = AdSpeechSegment(100, 200, "ad")
+        fun key(c: LlmConfig = config, s: AdSpeechSegment = speech) = transcriptCacheKey("episode", listOf(s), c)
+        assertEquals(key(), key(config.copy(apiKey = "rotated")))
+        assertNotEquals(key(), key(config.copy(baseUrl = "https://b.example/chat")))
+        assertNotEquals(key(), key(config.copy(model = "other")))
+        assertNotEquals(key(), key(config.copy(enabled = false)))
+        assertNotEquals(key(), key(s = speech.copy(text = "replacement")))
+        assertNotEquals(key(), key(s = speech.copy(endMs = 201)))
     }
 }

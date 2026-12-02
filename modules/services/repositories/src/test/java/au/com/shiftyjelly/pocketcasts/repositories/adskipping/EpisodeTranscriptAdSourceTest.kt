@@ -138,7 +138,7 @@ class EpisodeTranscriptAdSourceTest {
 
     @Test
     fun `shouldSkipLocalTranscription skips Vosk for generated full transcripts and ad-bearing publisher transcripts`() {
-        val fullSegments = (0 until 25).map { idx ->
+        val fullSegments = (0 until 30).map { idx ->
             AdSpeechSegment(startMs = idx * 10_000L, endMs = (idx + 1) * 10_000L, text = "segment $idx")
         }
         assertTrue(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(fullSegments, episodeDurationMs = 300_000L))
@@ -165,6 +165,18 @@ class EpisodeTranscriptAdSourceTest {
             isGenerated = false,
         )
         assertFalse(publisherNoAds.shouldSkipLocalTranscription)
+    }
+
+    @Test
+    fun `coverage rejects unknown duration and gaps at either edge or in the middle`() {
+        val segments = List(100) { AdSpeechSegment(it * 1000L, (it + 1L) * 1000L, "speech") }
+        assertTrue(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments.reversed(), 100_000L))
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments, 0L))
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments.drop(20), 100_000L))
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments.dropLast(20), 100_000L))
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments.take(40) + segments.takeLast(40), 100_000L))
+        val sparse = segments.map { it.copy(endMs = it.startMs + 10) }
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(sparse + sparse, 100_000L))
     }
 
     private class FakeTranscriptManager(

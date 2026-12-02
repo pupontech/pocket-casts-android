@@ -45,8 +45,7 @@ internal object EpisodeTranscriptAdSource {
     private const val LOAD_TIMEOUT_MS = 6_000L
     private const val GENERATED_CHECK_TIMEOUT_MS = 500L
     private const val MIN_FULL_TRANSCRIPT_SEGMENTS = 20
-    private const val MIN_UNKNOWN_DURATION_SEGMENTS = 40
-    private const val MIN_UNKNOWN_DURATION_SPAN_MS = 120_000L
+    private const val MAX_UNCOVERED_GAP_MS = 30_000L
     private const val MIN_DURATION_COVERAGE_RATIO = 0.65
 
     /**
@@ -125,21 +124,19 @@ internal object EpisodeTranscriptAdSource {
         segments: List<AdSpeechSegment>,
         episodeDurationMs: Long,
     ): Boolean {
-        if (segments.isEmpty()) return false
-        var minStartMs = Long.MAX_VALUE
-        var maxEndMs = Long.MIN_VALUE
-        for (segment in segments) {
-            if (segment.startMs < minStartMs) minStartMs = segment.startMs
-            if (segment.endMs > maxEndMs) maxEndMs = segment.endMs
+        if (episodeDurationMs <= 0 || segments.size < MIN_FULL_TRANSCRIPT_SEGMENTS) return false
+        val maxGap = minOf(MAX_UNCOVERED_GAP_MS, episodeDurationMs / 10)
+        var coveredMs = 0L
+        var lastEnd = 0L
+        for (segment in segments.sortedBy { it.startMs }) {
+            val start = segment.startMs.coerceAtLeast(0)
+            val end = segment.endMs.coerceAtMost(episodeDurationMs)
+            if (end <= start || end <= lastEnd) continue
+            if (start - lastEnd > maxGap) return false
+            coveredMs += end - maxOf(lastEnd, start)
+            lastEnd = end
         }
-        val spanMs = (maxEndMs - minStartMs).coerceAtLeast(0L)
-        return if (episodeDurationMs > 0L) {
-            segments.size >= MIN_FULL_TRANSCRIPT_SEGMENTS &&
-                spanMs >= (episodeDurationMs * MIN_DURATION_COVERAGE_RATIO).toLong()
-        } else {
-            segments.size >= MIN_UNKNOWN_DURATION_SEGMENTS &&
-                spanMs >= MIN_UNKNOWN_DURATION_SPAN_MS
-        }
+        return episodeDurationMs - lastEnd <= maxGap && coveredMs >= episodeDurationMs * MIN_DURATION_COVERAGE_RATIO
     }
 
     private fun toSegment(

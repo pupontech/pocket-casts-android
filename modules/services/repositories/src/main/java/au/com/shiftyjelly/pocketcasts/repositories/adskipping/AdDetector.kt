@@ -12,7 +12,16 @@ data class AdSkipInterval(
     val startMs: Long,
     val endMs: Long,
     val hasReturnCue: Boolean,
-)
+) {
+    internal fun union(other: AdSkipInterval): AdSkipInterval {
+        val end = maxOf(endMs, other.endMs)
+        return AdSkipInterval(
+            startMs = minOf(startMs, other.startMs),
+            endMs = end,
+            hasReturnCue = (endMs == end && hasReturnCue) || (other.endMs == end && other.hasReturnCue),
+        )
+    }
+}
 
 /** Live player-facing status for on-device ad skipping on the active episode. */
 sealed interface AdSkipUiStatus {
@@ -409,11 +418,7 @@ object AdDetector {
                 interval.startMs <= previous.endMs + MERGE_GAP_MS &&
                 maxOf(previous.endMs, interval.endMs) - previous.startMs <= MAX_AD_DURATION_MS
             ) {
-                merged[merged.lastIndex] = AdSkipInterval(
-                    startMs = previous.startMs,
-                    endMs = maxOf(previous.endMs, interval.endMs),
-                    hasReturnCue = previous.hasReturnCue || interval.hasReturnCue,
-                )
+                merged[merged.lastIndex] = previous.union(interval)
             } else {
                 merged += interval
             }

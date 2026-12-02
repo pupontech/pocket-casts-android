@@ -42,7 +42,7 @@ class AdSkipPreferencesTest {
         preferences.setPodcastMode("podcast-1", PodcastAdSkipMode.OFF)
         assertEquals(1L, preferences.changes.value)
 
-        preferences.setLlmConfig(LlmConfig(true, LlmProvider.OPENAI, "sk-test", "", ""))
+        preferences.setLlmConfig(LlmConfig(true, LlmProvider.DEEPSEEK, "sk-test", "", ""))
         assertEquals(2L, preferences.changes.value)
     }
 
@@ -71,6 +71,37 @@ class AdSkipPreferencesTest {
         assertFalse(LlmConfig(true, LlmProvider.OPENAI, "", "", "").isConfigured)
         assertFalse(LlmConfig(true, LlmProvider.CUSTOM, "key", "", "").isConfigured)
         assertFalse(LlmConfig(false, LlmProvider.OPENAI, "key", "", "").isConfigured)
+    }
+
+    @Test
+    fun `provider and custom endpoint profiles survive switches without sharing credentials`() {
+        val initial = preferences.getLlmConfig().copy(apiKey = "one", model = "a", enabled = true)
+        preferences.setLlmConfig(initial)
+        preferences.selectProvider(LlmProvider.CUSTOM)
+        preferences.selectCustomEndpoint("https://a.example/chat")
+        assertEquals("", preferences.getLlmConfig().apiKey)
+        val custom = preferences.getLlmConfig().copy(apiKey = "two", model = "b")
+        preferences.setLlmConfig(custom)
+        preferences.selectCustomEndpoint("https://a.example/other")
+        preferences.setLlmConfig(custom) // Stale settings dialog from the first endpoint
+        assertFalse(preferences.getLlmConfig().isConfigured)
+        assertEquals("", preferences.getLlmConfig().model)
+        preferences.selectCustomEndpoint(custom.baseUrl)
+        assertEquals(custom, AdSkipPreferences(backing).getLlmConfig())
+        preferences.selectProvider(LlmProvider.DEEPSEEK)
+        assertEquals(initial, preferences.getLlmConfig())
+    }
+
+    @Test
+    fun `legacy credentials with ambiguous ownership require reentry`() {
+        backing.edit().putString("llm_provider", "OPENAI")
+            .putString("llm_api_key", "old").putString("llm_base_url", "https://elsewhere.example")
+            .putString("llm_model", "my-model").putBoolean("llm_enabled", true).apply()
+        val migrated = AdSkipPreferences(backing).getLlmConfig()
+        assertEquals(LlmProvider.OPENAI.defaultBaseUrl, migrated.resolvedBaseUrl)
+        assertEquals("my-model", migrated.model)
+        assertFalse(migrated.isConfigured)
+        assertFalse(backing.contains("llm_api_key"))
     }
 }
 

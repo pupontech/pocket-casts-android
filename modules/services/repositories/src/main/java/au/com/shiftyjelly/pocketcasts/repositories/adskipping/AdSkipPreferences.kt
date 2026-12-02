@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Per-podcast ad-skip behavior applied when the episode-level setting inherits from the podcast. */
 enum class PodcastAdSkipMode {
@@ -44,7 +45,7 @@ data class LlmConfig(
     val model: String,
 ) {
     val resolvedBaseUrl: String
-        get() = baseUrl.ifBlank { provider.defaultBaseUrl }
+        get() = if (provider == LlmProvider.CUSTOM) baseUrl else provider.defaultBaseUrl
 
     val resolvedModel: String
         get() = model.ifBlank { provider.defaultModel }
@@ -52,8 +53,15 @@ data class LlmConfig(
     val isConfigured: Boolean
         get() = enabled &&
             apiKey.isNotBlank() &&
-            resolvedBaseUrl.startsWith("https://") &&
+            isValidEndpoint(resolvedBaseUrl) &&
             resolvedModel.isNotBlank()
+
+    companion object {
+        fun isValidEndpoint(value: String): Boolean {
+            val url = value.toHttpUrlOrNull() ?: return false
+            return url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null
+        }
+    }
 }
 
 /** Stores per-podcast ad-skip modes and the optional LLM classifier configuration. */
@@ -87,25 +95,60 @@ class AdSkipPreferences(
         bumpChanges()
     }
 
+    init {
+        if (preferences.contains(KEY_LLM_API_KEY) || preferences.contains(KEY_LLM_BASE_URL) || preferences.contains(KEY_LLM_MODEL)) {
+            val provider = activeProvider()
+            val url = preferences.getString(KEY_LLM_BASE_URL, null).orEmpty()
+            val model = preferences.getString(KEY_LLM_MODEL, null)
+            // The old UI carried credentials across provider switches. Their owner cannot be inferred.
+            preferences.edit {
+                if (provider == LlmProvider.CUSTOM && LlmConfig.isValidEndpoint(url)) putString(CUSTOM_ENDPOINT, url)
+                putString(profileKey(provider, url, "model"), model)
+                remove(KEY_LLM_API_KEY)
+                remove(KEY_LLM_BASE_URL)
+                remove(KEY_LLM_MODEL)
+            }
+        }
+    }
+
+    private fun activeProvider(): LlmProvider = LlmProvider.entries.firstOrNull { it.name == preferences.getString(KEY_LLM_PROVIDER, null) } ?: LlmProvider.DEEPSEEK
+
+    private fun profileKey(provider: LlmProvider, url: String, field: String): String = if (provider == LlmProvider.CUSTOM) "custom_${field}_$url" else "${provider.name}_$field"
+
+    @Synchronized
     fun getLlmConfig(): LlmConfig {
-        val providerName = preferences.getString(KEY_LLM_PROVIDER, null)
-        val provider = LlmProvider.entries.firstOrNull { it.name == providerName } ?: LlmProvider.DEEPSEEK
+        val provider = activeProvider()
+        val url = if (provider == LlmProvider.CUSTOM) preferences.getString(CUSTOM_ENDPOINT, null).orEmpty() else ""
         return LlmConfig(
             enabled = preferences.getBoolean(KEY_LLM_ENABLED, false),
             provider = provider,
-            apiKey = preferences.getString(KEY_LLM_API_KEY, null).orEmpty(),
-            baseUrl = preferences.getString(KEY_LLM_BASE_URL, null).orEmpty(),
-            model = preferences.getString(KEY_LLM_MODEL, null).orEmpty(),
+            apiKey = preferences.getString(profileKey(provider, url, "key"), null).orEmpty(),
+            baseUrl = url,
+            model = preferences.getString(profileKey(provider, url, "model"), null).orEmpty(),
         )
     }
 
+    @Synchronized
+    fun selectProvider(provider: LlmProvider) {
+        preferences.edit { putString(KEY_LLM_PROVIDER, provider.name) }
+        bumpChanges()
+    }
+
+    @Synchronized
+    fun selectCustomEndpoint(url: String) {
+        require(url.isEmpty() || LlmConfig.isValidEndpoint(url))
+        preferences.edit { putString(CUSTOM_ENDPOINT, url) }
+        bumpChanges()
+    }
+
+    @Synchronized
     fun setLlmConfig(config: LlmConfig) {
+        val active = getLlmConfig()
+        if (active.provider != config.provider || active.baseUrl != config.baseUrl) return
         preferences.edit {
             putBoolean(KEY_LLM_ENABLED, config.enabled)
-            putString(KEY_LLM_PROVIDER, config.provider.name)
-            putString(KEY_LLM_API_KEY, config.apiKey)
-            putString(KEY_LLM_BASE_URL, config.baseUrl)
-            putString(KEY_LLM_MODEL, config.model)
+            putString(profileKey(config.provider, config.baseUrl, "key"), config.apiKey)
+            putString(profileKey(config.provider, config.baseUrl, "model"), config.model)
         }
         bumpChanges()
     }
@@ -117,6 +160,7 @@ class AdSkipPreferences(
     private fun podcastModeKey(podcastUuid: String): String = "$PODCAST_MODE_KEY_PREFIX$podcastUuid"
 
     private companion object {
+        const val CUSTOM_ENDPOINT = "llm_custom_endpoint"
         const val PREFS_NAME = "ad_skip_prefs"
         const val PODCAST_MODE_KEY_PREFIX = "podcast_mode_"
         const val KEY_LLM_ENABLED = "llm_enabled"

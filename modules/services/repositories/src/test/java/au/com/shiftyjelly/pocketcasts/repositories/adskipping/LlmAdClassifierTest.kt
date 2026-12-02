@@ -97,9 +97,11 @@ class LlmAdClassifierTest {
     }
 
     @Test
-    fun `returns empty on malformed response`() {
-        assertEquals(emptyList<AdSkipInterval>(), parseAndValidateResponse("not json", utterances()))
-        assertEquals(emptyList<AdSkipInterval>(), parseAndValidateResponse(openAiBody("not json content"), utterances()))
+    fun `distinguishes malformed responses from confirmed empty results`() {
+        assertEquals(null, parseAndValidateResponse("not json", utterances()))
+        assertEquals(null, parseAndValidateResponse(openAiBody("not json content"), utterances()))
+        assertEquals(null, parseAndValidateResponse(openAiBody("{}"), utterances()))
+        assertEquals(emptyList<AdSkipInterval>(), parseAndValidateResponse(openAiBody("""{"ads":[]}"""), utterances()))
     }
 
     @Test
