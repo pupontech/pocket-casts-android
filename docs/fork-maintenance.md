@@ -92,7 +92,7 @@ git push --force-with-lease fork personal/daily-driver
 ## Automated CI & Private Releases (`personal/daily-driver` only)
 
 Two fork-only GitHub Actions workflows live exclusively on `personal/daily-driver` (never on upstreamable feature branches):
-- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), uploads the workflow artifact, and publishes releases **only to your private releases repo** (`pupontech/pocket-casts-releases`) on `workflow_dispatch` — never publishing public APKs on `pupontech/pocket-casts-android`.
+- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), keeps the APK on the build runner, and publishes releases **only to your private releases repo** (`pupontech/pocket-casts-releases`) on `workflow_dispatch` — never publishing public APKs on `pupontech/pocket-casts-android`.
 - **`.github/workflows/upstream-sync-check.yml`**: Runs weekly (or manually) to check how many commits `Automattic/pocket-casts-android:main` is ahead and dry-run tests rebasing `feature/e-ink-theme` and `feature/local-ad-skipping`.
 
 ### Private Releases & Obtainium Setup

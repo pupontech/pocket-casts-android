@@ -63,21 +63,24 @@ jobs:
 
       - name: Resolve version and build flags
         id: meta
+        env:
+          MINIFIED: ${{ inputs.minified }}
+          TAG: ${{ inputs.release_tag }}
+          RELEASE_REPO: ${{ inputs.release_repo }}
         run: |
           VERSION_NAME=$(grep '^versionName=' version.properties | cut -d'=' -f2 | tr -d '\r')
           SHORT_SHA=$(git rev-parse --short HEAD)
-          MINIFIED="${{ inputs.minified }}"
           if [ -z "$MINIFIED" ]; then
             MINIFIED="true"
           fi
-          TAG="${{ inputs.release_tag }}"
           if [ -z "$TAG" ]; then
             TAG="v${VERSION_NAME}-fork.${GITHUB_RUN_NUMBER}"
           fi
-          RELEASE_REPO="${{ inputs.release_repo }}"
           if [ -z "$RELEASE_REPO" ]; then
             RELEASE_REPO="pupontech/pocket-casts-releases"
           fi
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Invalid release tag"; exit 1; }
+          [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository"; exit 1; }
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "minified=${MINIFIED}" >> "$GITHUB_OUTPUT"
@@ -100,25 +103,22 @@ jobs:
           cp app/build/outputs/apk/debugProd/app-debugProd.apk "${{ steps.meta.outputs.apk_name }}"
           ls -lh "${{ steps.meta.outputs.apk_name }}"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.meta.outputs.apk_name }}
-          path: ${{ steps.meta.outputs.apk_name }}
-          retention-days: 14
-
       - name: Publish Release to Private Releases Repo
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+          TARGET_REPO: ${{ steps.meta.outputs.release_repo }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APK: ${{ steps.meta.outputs.apk_name }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "PRIVATE_RELEASES_TOKEN secret is not configured; skipping private release publish. Download the APK from workflow artifacts or add a fine-grained PAT scoped to ${{ steps.meta.outputs.release_repo }}."
-            exit 0
+            echo "Private release requested but PRIVATE_RELEASES_TOKEN is missing."
+            exit 1
           fi
-          TARGET_REPO="${{ steps.meta.outputs.release_repo }}"
-          TAG="${{ steps.meta.outputs.tag }}"
-          APK="${{ steps.meta.outputs.apk_name }}"
+          if [[ "$(gh repo view "$TARGET_REPO" --json visibility --jq .visibility)" != "PRIVATE" ]]; then
+            echo "APK publication requires a private destination."
+            exit 1
+          fi
           SIGNING_NOTE="debug.keystore (compatible with existing debugProd installs)"
           if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
             SIGNING_NOTE="personal fork release keystore"
