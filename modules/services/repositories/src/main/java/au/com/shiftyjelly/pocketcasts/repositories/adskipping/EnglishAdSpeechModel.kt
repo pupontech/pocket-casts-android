@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -37,15 +38,16 @@ import okhttp3.Request
 import okhttp3.Response
 
 /**
- * Installs the on-device Sherpa-ONNX GigaSpeech Zipformer INT8 speech recognizer and Silero VAD v5
- * models into app-private no-backup storage. Downloads each pinned INT8 model file directly over
- * HTTPS with Range resume and SHA-256 verification.
+ * Installs the selected on-device Sherpa-ONNX English speech recognizer (Small Zipformer INT8 or
+ * NVIDIA Parakeet TDT-CTC 110M INT8) and Silero VAD v5 into app-private no-backup storage.
+ * Downloads each pinned INT8 model file directly over HTTPS with Range resume and SHA-256 verification.
  */
 @Singleton
 class EnglishAdSpeechModel @Inject constructor(
     @ApplicationContext private val context: Context,
     @Raw rawHttpClient: OkHttpClient,
     @ApplicationScope applicationScope: CoroutineScope,
+    private val adSkipPreferences: AdSkipPreferences,
 ) {
     sealed interface State {
         data object NotDownloaded : State
@@ -78,14 +80,34 @@ class EnglishAdSpeechModel @Inject constructor(
     private val _state = MutableStateFlow<State>(State.NotDownloaded)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    val activePreset: AsrModelPreset
+        get() = adSkipPreferences.getAsrModelPreset()
+
+    val activeModelVersionId: String
+        get() = activePreset.versionId
+
     init {
         // Avoid synchronous disk I/O on the Main thread during cold start.
         applicationScope.launch(Dispatchers.IO) {
-            val target = File(context.noBackupFilesDir, MODEL_DIRECTORY)
-            if (isInstalledDir(target)) {
-                _state.compareAndSet(State.NotDownloaded, State.Installed)
-            }
+            refreshInstallState(activePreset)
         }
+        applicationScope.launch(Dispatchers.IO) {
+            var lastPreset = activePreset
+            adSkipPreferences.changes
+                .drop(1)
+                .collect {
+                    val current = activePreset
+                    if (current != lastPreset) {
+                        lastPreset = current
+                        refreshInstallState(current)
+                    }
+                }
+        }
+    }
+
+    private fun refreshInstallState(preset: AsrModelPreset) {
+        val target = File(context.noBackupFilesDir, preset.directoryName)
+        _state.value = if (isInstalledDir(target, preset)) State.Installed else State.NotDownloaded
     }
 
     suspend fun ensureInstalled(): Result<File> = try {
@@ -98,7 +120,8 @@ class EnglishAdSpeechModel @Inject constructor(
 
     /** Checks installation on IO without triggering a download. */
     suspend fun isInstalled(): Boolean = withContext(Dispatchers.IO) {
-        val installed = isInstalledDir(File(context.noBackupFilesDir, MODEL_DIRECTORY))
+        val preset = activePreset
+        val installed = isInstalledDir(File(context.noBackupFilesDir, preset.directoryName), preset)
         if (installed) {
             _state.compareAndSet(State.NotDownloaded, State.Installed)
         }
@@ -108,20 +131,23 @@ class EnglishAdSpeechModel @Inject constructor(
     /** Returns the installed model directory, downloading and validating files if needed. */
     suspend fun directory(): File = installMutex.withLock {
         withContext(Dispatchers.IO) {
+            val preset = activePreset
+            val artifacts = artifactsFor(preset)
+            val totalExpectedBytes = artifacts.sumOf { it.expectedSize }
             val root = context.noBackupFilesDir
-            val target = File(root, MODEL_DIRECTORY)
-            if (isInstalledDir(target)) {
+            val target = File(root, preset.directoryName)
+            if (isInstalledDir(target, preset)) {
                 cleanupLegacyVoskModel(root)
                 _state.value = State.Installed
                 return@withContext target
             }
 
-            val staging = File(root, "$MODEL_DIRECTORY.installing")
-            val previous = File(root, "$MODEL_DIRECTORY.previous")
+            val staging = File(root, "${preset.directoryName}.installing")
+            val previous = File(root, "${preset.directoryName}.previous")
             previous.deleteRecursively()
             check(staging.isDirectory || staging.mkdirs()) { "Unable to create model staging directory" }
 
-            val remainingBytes = ARTIFACTS.sumOf { artifact ->
+            val remainingBytes = artifacts.sumOf { artifact ->
                 val staged = File(staging, artifact.fileName)
                 val part = File(staging, "${artifact.fileName}.part")
                 when {
@@ -140,16 +166,16 @@ class EnglishAdSpeechModel @Inject constructor(
                 var lastReportedPercent = -1
 
                 fun reportBytes(downloadedBytes: Long) {
-                    val clamped = downloadedBytes.coerceIn(0L, TOTAL_EXPECTED_BYTES)
-                    val percent = ((clamped * 100L) / TOTAL_EXPECTED_BYTES).toInt().coerceIn(0, 100)
+                    val clamped = downloadedBytes.coerceIn(0L, totalExpectedBytes)
+                    val percent = ((clamped * 100L) / totalExpectedBytes).toInt().coerceIn(0, 100)
                     if (percent != lastReportedPercent) {
                         lastReportedPercent = percent
-                        _state.value = State.Downloading(clamped, TOTAL_EXPECTED_BYTES)
+                        _state.value = State.Downloading(clamped, totalExpectedBytes)
                     }
                 }
 
                 reportBytes(0L)
-                for (artifact in ARTIFACTS) {
+                for (artifact in artifacts) {
                     coroutineContext.ensureActive()
                     val destination = File(staging, artifact.fileName)
                     if (destination.isFile &&
@@ -173,7 +199,7 @@ class EnglishAdSpeechModel @Inject constructor(
                 }
 
                 _state.value = State.Extracting
-                check(isInstalledDir(staging)) { "The downloaded speech model is incomplete" }
+                check(isInstalledDir(staging, preset)) { "The downloaded speech model is incomplete" }
 
                 if (target.exists() && !target.renameTo(previous)) {
                     error("Unable to stage the existing speech model")
@@ -189,13 +215,13 @@ class EnglishAdSpeechModel @Inject constructor(
             } catch (error: CancellationException) {
                 // Keep verified files and .part files so the next install resumes smoothly.
                 keepPartialOnCancel = true
-                _state.value = if (isInstalledDir(target)) State.Installed else State.NotDownloaded
+                _state.value = if (isInstalledDir(target, preset)) State.Installed else State.NotDownloaded
                 throw error
             } catch (error: Exception) {
                 _state.value = State.Failed(error.message ?: error.javaClass.simpleName)
                 throw error
             } finally {
-                if (!keepPartialOnCancel && !isInstalledDir(target)) {
+                if (!keepPartialOnCancel && !isInstalledDir(target, preset)) {
                     // Leave verified files for resume on transient failures, only clean stale backups.
                     if (previous.exists() && !target.exists()) previous.renameTo(target)
                 }
@@ -380,15 +406,24 @@ class EnglishAdSpeechModel @Inject constructor(
         const val ENCODER_FILE = "encoder.int8.onnx"
         const val DECODER_FILE = "decoder.onnx"
         const val JOINER_FILE = "joiner.int8.onnx"
+        const val NEMO_CTC_MODEL_FILE = "model.int8.onnx"
         const val TOKENS_FILE = "tokens.txt"
         const val SILERO_VAD_FILE = "silero_vad_v5.onnx"
 
         private const val LEGACY_VOSK_DIRECTORY = "vosk-model-small-en-us-0.15"
         private const val LEGACY_GIGASPEECH_DIRECTORY = "sherpa-onnx-zipformer-gigaspeech-en-int8-v1"
         private const val HF_SMALL_ZIPFORMER_BASE = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-small-en-2023-06-26/resolve/main"
+        private const val HF_PARAKEET_CTC_110M_BASE = "https://huggingface.co/VocaHQ/sherpa-onnx-nemo-parakeet-tdt-ctc-110m-en-int8/resolve/main"
         private const val GH_ASR_MODELS_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 
-        private val ARTIFACTS = listOf(
+        private val SILERO_VAD_ARTIFACT = ModelArtifact(
+            fileName = SILERO_VAD_FILE,
+            url = "$GH_ASR_MODELS_BASE/silero_vad_v5.onnx",
+            expectedSize = 2_313_101L,
+            expectedSha256 = "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396",
+        )
+
+        private val ZIPFORMER_SMALL_ARTIFACTS = listOf(
             ModelArtifact(
                 fileName = ENCODER_FILE,
                 url = "$HF_SMALL_ZIPFORMER_BASE/encoder-epoch-99-avg-1.int8.onnx",
@@ -413,15 +448,25 @@ class EnglishAdSpeechModel @Inject constructor(
                 expectedSize = 5_048L,
                 expectedSha256 = "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
             ),
-            ModelArtifact(
-                fileName = SILERO_VAD_FILE,
-                url = "$GH_ASR_MODELS_BASE/silero_vad_v5.onnx",
-                expectedSize = 2_313_101L,
-                expectedSha256 = "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396",
-            ),
+            SILERO_VAD_ARTIFACT,
         )
 
-        private val TOTAL_EXPECTED_BYTES = ARTIFACTS.sumOf { it.expectedSize }
+        private val PARAKEET_CTC_110M_ARTIFACTS = listOf(
+            ModelArtifact(
+                fileName = NEMO_CTC_MODEL_FILE,
+                url = "$HF_PARAKEET_CTC_110M_BASE/model.int8.onnx",
+                expectedSize = 131_652_171L,
+                expectedSha256 = "9177a9146cf32ee0cc8152276ef95116f312018d316be37ccf57f7efea81fc1a",
+            ),
+            ModelArtifact(
+                fileName = TOKENS_FILE,
+                url = "$HF_PARAKEET_CTC_110M_BASE/tokens.txt",
+                expectedSize = 9_953L,
+                expectedSha256 = "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10",
+            ),
+            SILERO_VAD_ARTIFACT,
+        )
+
         private const val MIN_FREE_SPACE_BUFFER_BYTES = 32L * 1024 * 1024
         private const val CONNECT_TIMEOUT_MS = 15_000L
         private const val READ_TIMEOUT_MS = 30_000L
@@ -429,12 +474,25 @@ class EnglishAdSpeechModel @Inject constructor(
         private const val MAX_REDIRECT_HOPS = 5
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
-        fun isInstalledDir(directory: File): Boolean {
+        private fun artifactsFor(preset: AsrModelPreset): List<ModelArtifact> = when (preset) {
+            AsrModelPreset.ZIPFORMER_SMALL -> ZIPFORMER_SMALL_ARTIFACTS
+            AsrModelPreset.PARAKEET_CTC_110M -> PARAKEET_CTC_110M_ARTIFACTS
+        }
+
+        fun detectPreset(directory: File): AsrModelPreset? {
+            if (!directory.isDirectory) return null
+            return AsrModelPreset.entries.firstOrNull { isInstalledDir(directory, it) }
+        }
+
+        fun isInstalledDir(directory: File, preset: AsrModelPreset? = null): Boolean {
             if (!directory.isDirectory) return false
-            return ARTIFACTS.all { artifact ->
-                val file = File(directory, artifact.fileName)
-                file.isFile && file.length() == artifact.expectedSize
+            if (preset != null) {
+                return artifactsFor(preset).all { artifact ->
+                    val file = File(directory, artifact.fileName)
+                    file.isFile && file.length() == artifact.expectedSize
+                }
             }
+            return AsrModelPreset.entries.any { isInstalledDir(directory, it) }
         }
     }
 }

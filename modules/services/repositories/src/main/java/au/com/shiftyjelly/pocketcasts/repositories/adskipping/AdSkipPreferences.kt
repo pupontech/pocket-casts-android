@@ -20,6 +20,27 @@ enum class PodcastAdSkipMode {
     AUTO,
 }
 
+/** Selectable on-device Sherpa-ONNX English speech recognition models. */
+enum class AsrModelPreset(
+    val versionId: String,
+    val directoryName: String,
+    val displayName: String,
+    val sizeSummary: String,
+) {
+    ZIPFORMER_SMALL(
+        versionId = "sherpa-zipformer-small-en-int8-v2",
+        directoryName = "sherpa-onnx-zipformer-small-en-int8-v2",
+        displayName = "Fast (Zipformer Small · 31 MB)",
+        sizeSummary = "31 MB Zipformer + VAD",
+    ),
+    PARAKEET_CTC_110M(
+        versionId = "sherpa-nemo-parakeet-ctc-110m-en-int8-v1",
+        directoryName = "sherpa-onnx-nemo-parakeet-ctc-110m-en-int8-v1",
+        displayName = "Podcast-tuned (Parakeet CTC 110M · 134 MB)",
+        sizeSummary = "134 MB Parakeet CTC + VAD",
+    ),
+}
+
 /** Supported OpenAI-compatible chat-completions providers for the optional transcript classifier. */
 enum class LlmProvider(
     val displayName: String,
@@ -154,6 +175,19 @@ class AdSkipPreferences(
         bumpChanges()
     }
 
+    @Synchronized
+    fun getAsrModelPreset(): AsrModelPreset {
+        val raw = preferences.getString(KEY_ASR_MODEL_PRESET, null) ?: return AsrModelPreset.ZIPFORMER_SMALL
+        return AsrModelPreset.entries.firstOrNull { it.name == raw } ?: AsrModelPreset.ZIPFORMER_SMALL
+    }
+
+    @Synchronized
+    fun setAsrModelPreset(preset: AsrModelPreset) {
+        if (getAsrModelPreset() == preset) return
+        preferences.edit { putString(KEY_ASR_MODEL_PRESET, preset.name) }
+        bumpChanges()
+    }
+
     private fun bumpChanges() {
         _changes.update { it + 1L }
     }
@@ -164,6 +198,7 @@ class AdSkipPreferences(
         const val CUSTOM_ENDPOINT = "llm_custom_endpoint"
         const val PREFS_NAME = "ad_skip_prefs"
         const val PODCAST_MODE_KEY_PREFIX = "podcast_mode_"
+        const val KEY_ASR_MODEL_PRESET = "asr_model_preset"
         const val KEY_LLM_ENABLED = "llm_enabled"
         const val KEY_LLM_PROVIDER = "llm_provider"
         const val KEY_LLM_API_KEY = "llm_api_key"

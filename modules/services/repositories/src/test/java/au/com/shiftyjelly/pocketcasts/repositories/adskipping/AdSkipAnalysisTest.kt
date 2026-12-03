@@ -198,6 +198,7 @@ class AdSkipAnalysisTest {
         val prefs = mock<AdSkipPreferences>()
         var currentConfig = LlmConfig(false, LlmProvider.OPENAI, "", "", "")
         whenever(prefs.getLlmConfig()).thenAnswer { currentConfig }
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
 
         val analysis = AdSkipAnalysis(
             context = context,

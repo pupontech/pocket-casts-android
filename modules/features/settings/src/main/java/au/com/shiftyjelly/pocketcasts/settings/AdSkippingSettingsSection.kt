@@ -23,6 +23,7 @@ import au.com.shiftyjelly.pocketcasts.compose.components.SettingRowToggle
 import au.com.shiftyjelly.pocketcasts.compose.components.SettingSectionHeader
 import au.com.shiftyjelly.pocketcasts.compose.components.SettingsSection
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AsrModelPreset
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmProvider
@@ -49,6 +50,7 @@ internal fun AdSkippingSettingsSection(
     val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
     val adSkipPrefsVersion by adSkipPreferences.changes.collectAsStateWithLifecycle()
     val llmConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getLlmConfig() }
+    val asrModelPreset = remember(adSkipPrefsVersion) { adSkipPreferences.getAsrModelPreset() }
 
     Column(modifier = modifier) {
         Spacer(modifier = Modifier.height(SettingsSection.verticalPadding))
@@ -79,8 +81,27 @@ internal fun AdSkippingSettingsSection(
                 playbackManager.refreshAdSkipAnalysis()
             },
         )
+        SettingRadioDialogRow(
+            primaryText = stringResource(LR.string.settings_local_ad_skip_model_preset_title),
+            secondaryText = asrModelPreset.displayName,
+            options = AsrModelPreset.entries,
+            savedOption = asrModelPreset,
+            optionToLocalisedString = { it.displayName },
+            onSave = { selected ->
+                adSkipPreferences.setAsrModelPreset(selected)
+                DownloadedAudioTranscriber.releaseCachedModelAsync()
+                if (isAdSkipEnabled) {
+                    applicationScope.launch {
+                        englishAdSpeechModel.ensureInstalled()
+                        playbackManager.refreshAdSkipAnalysis()
+                    }
+                }
+            },
+            indent = false,
+        )
         LocalAdSkippingModelStatusRow(
             state = modelState,
+            preset = asrModelPreset,
             onDownloadClick = {
                 applicationScope.launch {
                     englishAdSpeechModel.ensureInstalled()
@@ -138,10 +159,14 @@ private fun LocalAdAutoSkipRow(
 @Composable
 private fun LocalAdSkippingModelStatusRow(
     state: EnglishAdSpeechModel.State,
+    preset: AsrModelPreset,
     onDownloadClick: () -> Unit,
 ) {
     val secondaryText = when (state) {
-        EnglishAdSpeechModel.State.NotDownloaded -> stringResource(LR.string.settings_local_ad_skip_model_not_downloaded)
+        EnglishAdSpeechModel.State.NotDownloaded -> stringResource(
+            LR.string.settings_local_ad_skip_model_not_downloaded_sized,
+            preset.sizeSummary,
+        )
 
         is EnglishAdSpeechModel.State.Downloading -> stringResource(
             LR.string.settings_local_ad_skip_model_downloading,
@@ -150,7 +175,10 @@ private fun LocalAdSkippingModelStatusRow(
 
         EnglishAdSpeechModel.State.Extracting -> stringResource(LR.string.settings_local_ad_skip_model_extracting)
 
-        EnglishAdSpeechModel.State.Installed -> stringResource(LR.string.settings_local_ad_skip_model_installed)
+        EnglishAdSpeechModel.State.Installed -> stringResource(
+            LR.string.settings_local_ad_skip_model_installed_sized,
+            preset.sizeSummary,
+        )
 
         is EnglishAdSpeechModel.State.Failed -> stringResource(
             LR.string.settings_local_ad_skip_model_failed,
