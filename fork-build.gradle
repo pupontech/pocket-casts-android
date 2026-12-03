@@ -1,6 +1,7 @@
 // Isolated fork build configuration (personal/daily-driver only).
 // Opt-in flags:
 //   -PforkMinify=true                  Enable R8 minification & resource shrinking on debugProd
+//   -PforkSplitArm64=true|false        Build arm64-v8a + universal APKs (defaults to true when forkMinify=true)
 //   -PforkKeystorePath=<file>          Sign debugProd with a personal release keystore
 //   -PforkKeystorePassword=<pass>      (also supported via FORK_KEYSTORE_* environment variables)
 //   -PforkKeyAlias=<alias>
@@ -10,6 +11,11 @@ def forkMinifyEnabled = providers.gradleProperty("forkMinify")
     .orElse(providers.environmentVariable("FORK_MINIFY"))
     .map { it.equalsIgnoreCase("true") }
     .getOrElse(false)
+
+def forkSplitArm64Enabled = providers.gradleProperty("forkSplitArm64")
+    .orElse(providers.environmentVariable("FORK_SPLIT_ARM64"))
+    .map { it.equalsIgnoreCase("true") }
+    .getOrElse(forkMinifyEnabled)
 
 def forkKeystorePath = providers.gradleProperty("forkKeystorePath")
     .orElse(providers.environmentVariable("FORK_KEYSTORE_PATH"))
@@ -31,11 +37,21 @@ def hasForkSigning = forkKeystoreFile != null &&
     forkKeyAlias != null &&
     forkKeyPassword != null
 
-if (forkMinifyEnabled || hasForkSigning) {
+if (forkMinifyEnabled || forkSplitArm64Enabled || hasForkSigning) {
     subprojects { sub ->
         if (sub.name != "app") return
         sub.plugins.withId("com.android.application") {
             sub.android {
+                if (forkSplitArm64Enabled) {
+                    splits {
+                        abi {
+                            enable = true
+                            reset()
+                            include("arm64-v8a")
+                            universalApk = true
+                        }
+                    }
+                }
                 if (hasForkSigning) {
                     signingConfigs {
                         forkRelease {

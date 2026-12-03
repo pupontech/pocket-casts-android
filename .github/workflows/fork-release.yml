@@ -90,18 +90,20 @@ jobs:
           if [ "$MINIFIED" = "true" ]; then
             SUFFIX="debugProd-minified"
           fi
-          echo "apk_name=Pocket-Casts-v${VERSION_NAME}-EInk-AdSkip-${SUFFIX}.apk" >> "$GITHUB_OUTPUT"
+          echo "universal_apk_name=Pocket-Casts-v${VERSION_NAME}-EInk-AdSkip-${SUFFIX}-universal.apk" >> "$GITHUB_OUTPUT"
+          echo "arm64_apk_name=Pocket-Casts-v${VERSION_NAME}-EInk-AdSkip-${SUFFIX}-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Assemble fork APK
+      - name: Assemble fork APKs (universal and arm64-v8a)
         env:
           FORK_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           FORK_KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
           FORK_KEY_ALIAS: ${{ secrets.FORK_KEY_ALIAS }}
           FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleDebugProd -PforkMinify=${{ steps.meta.outputs.minified }} --stacktrace
-          cp app/build/outputs/apk/debugProd/app-debugProd.apk "${{ steps.meta.outputs.apk_name }}"
-          ls -lh "${{ steps.meta.outputs.apk_name }}"
+          ./gradlew :app:assembleDebugProd -PforkMinify=${{ steps.meta.outputs.minified }} -PforkSplitArm64=true --stacktrace
+          cp app/build/outputs/apk/debugProd/app-universal-debugProd.apk "${{ steps.meta.outputs.universal_apk_name }}"
+          cp app/build/outputs/apk/debugProd/app-arm64-v8a-debugProd.apk "${{ steps.meta.outputs.arm64_apk_name }}"
+          ls -lh "${{ steps.meta.outputs.universal_apk_name }}" "${{ steps.meta.outputs.arm64_apk_name }}"
 
       - name: Publish Release to Private Releases Repo
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release
@@ -109,7 +111,8 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
           TARGET_REPO: ${{ steps.meta.outputs.release_repo }}
           TAG: ${{ steps.meta.outputs.tag }}
-          APK: ${{ steps.meta.outputs.apk_name }}
+          UNIVERSAL_APK: ${{ steps.meta.outputs.universal_apk_name }}
+          ARM64_APK: ${{ steps.meta.outputs.arm64_apk_name }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "Private release requested but PRIVATE_RELEASES_TOKEN is missing."
@@ -128,15 +131,16 @@ jobs:
 
           Built from \`${{ github.repository }}\` (\`personal/daily-driver\`, \`${{ steps.meta.outputs.short_sha }}\`):
           - **E-Ink Theme** (\`feature/e-ink-theme\`): Pure \`#FFFFFF\`/\`#000000\` high-contrast palette, zero shadows/tints, Lottie & ripple animation suppression.
-          - **Local + AI Ad Skipping** (\`feature/local-ad-skipping\`): Transcript-first detection (skips local Vosk when Pocket Casts provides a full timed transcript), parallel Vosk fallback, acoustic silence snapping, sponsor-chapter Undo, optional BYOK LLM classifier, per-podcast modes, and seekbar markers.
+          - **Local + AI Ad Skipping** (\`feature/local-ad-skipping\`): Transcript-first detection (skips local ASR when Pocket Casts provides a full timed transcript), Sherpa-ONNX Small Zipformer INT8 fallback with chunk checkpoints & playhead promotion, acoustic silence snapping, sponsor-chapter Undo, optional BYOK LLM classifier, per-podcast modes, and seekbar markers.
+          - **Artifacts**: \`${{ steps.meta.outputs.arm64_apk_name }}\` (arm64-v8a only, smaller download for modern 64-bit ARM devices) and \`${{ steps.meta.outputs.universal_apk_name }}\` (universal).
           - **Build**: \`debugProd\` (production Pocket Casts servers, \`.debug\` app ID for side-by-side install), R8 minified: \`${{ steps.meta.outputs.minified }}\`, signed with ${SIGNING_NOTE}.
           EOF
           )
           if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --repo "$TARGET_REPO" --clobber
+            gh release upload "$TAG" "$UNIVERSAL_APK" "$ARM64_APK" --repo "$TARGET_REPO" --clobber
             gh release edit "$TAG" --repo "$TARGET_REPO" --notes "$NOTES"
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$UNIVERSAL_APK" "$ARM64_APK" \
               --repo "$TARGET_REPO" \
               --target main \
               --title "Pocket Casts v${{ steps.meta.outputs.version_name }} — E-Ink & Ad Skipping (${TAG})" \
