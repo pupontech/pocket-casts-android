@@ -30,6 +30,7 @@ import kotlin.math.cos
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,7 +70,7 @@ object DownloadedAudioTranscriber {
     private const val PARTIAL_LOOKBACK_MS = 3 * 60 * 1000L
     internal const val MIN_CHUNKED_DURATION_US = 8 * 60 * 1_000_000L
     internal const val CHUNK_DURATION_US = 8 * 60 * 1_000_000L
-    private const val CHUNK_OVERLAP_US = 15 * 1_000_000L
+    internal const val CHUNK_OVERLAP_US = 15 * 1_000_000L
     private const val WINDOW_PADDING_US = 5 * 1_000_000L
     private const val CHUNK_PROGRESS_STEP_US = 10 * 1_000_000L
     private const val IDLE_UNLOAD_TIMEOUT_MS = 60_000L
@@ -93,7 +94,7 @@ object DownloadedAudioTranscriber {
         val silenceRangesMs: List<LongRange>,
     )
 
-    private data class ChunkResult(
+    internal data class ChunkResult(
         val segments: List<AdSpeechSegment>,
         val silenceRangesMs: List<LongRange>,
     )
@@ -115,12 +116,104 @@ object DownloadedAudioTranscriber {
         val vadModelPath: String,
     )
 
+    internal class ModelReleaseCoordinator(
+        private val idleUnloadDelayMs: Long,
+        private val scheduleJob: (delayMs: Long, action: () -> Unit) -> Job,
+    ) {
+        private val lock = Any()
+        private var activeRefs = 0
+        private var hasCachedModel = false
+        private var releaseRequested = false
+        private var unloadJob: Job? = null
+
+        fun onModelLoaded() {
+            synchronized(lock) {
+                hasCachedModel = true
+            }
+        }
+
+        fun onTranscribeStarted() {
+            synchronized(lock) {
+                activeRefs++
+                releaseRequested = false
+                unloadJob?.cancel()
+                unloadJob = null
+            }
+        }
+
+        fun onTranscribeFinished(releaseAction: () -> Unit) {
+            synchronized(lock) {
+                activeRefs = (activeRefs - 1).coerceAtLeast(0)
+                if (activeRefs == 0) {
+                    unloadJob?.cancel()
+                    unloadJob = when {
+                        releaseRequested && hasCachedModel -> {
+                            releaseRequested = false
+                            scheduleJob(0L, releaseAction)
+                        }
+
+                        hasCachedModel -> {
+                            releaseRequested = false
+                            scheduleJob(idleUnloadDelayMs, releaseAction)
+                        }
+
+                        else -> {
+                            releaseRequested = false
+                            null
+                        }
+                    }
+                }
+            }
+        }
+
+        fun requestReleaseAsync(releaseAction: () -> Unit): Boolean = synchronized(lock) {
+            if (activeRefs > 0) {
+                releaseRequested = true
+                return false
+            }
+            if (!hasCachedModel) {
+                releaseRequested = false
+                unloadJob?.cancel()
+                unloadJob = null
+                return false
+            }
+            releaseRequested = false
+            unloadJob?.cancel()
+            unloadJob = scheduleJob(0L, releaseAction)
+            true
+        }
+
+        fun releaseNowIfIdle(doRelease: () -> Unit): Boolean = synchronized(lock) {
+            if (activeRefs > 0) {
+                releaseRequested = true
+                return false
+            }
+            releaseRequested = false
+            unloadJob?.cancel()
+            unloadJob = null
+            if (!hasCachedModel) return false
+            hasCachedModel = false
+            doRelease()
+            true
+        }
+
+        fun hasActiveRefs(): Boolean = synchronized(lock) { activeRefs > 0 }
+        fun activeRefCount(): Int = synchronized(lock) { activeRefs }
+    }
+
     private val decoderBudget = DecoderBudget(foregroundWorkerLimit.coerceAtLeast(1))
     private val modelLock = Any()
     private var cachedEngine: CachedEngine? = null
-    private var activeRefs = 0
     private val unloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var unloadJob: Job? = null
+    private val releaseCoordinator = ModelReleaseCoordinator(
+        idleUnloadDelayMs = IDLE_UNLOAD_TIMEOUT_MS,
+        scheduleJob = { delayMs, action ->
+            unloadScope.launch {
+                if (delayMs > 0L) delay(delayMs)
+                action()
+            }
+        },
+    )
 
     private fun obtainEngine(modelDir: File): CachedEngine = synchronized(modelLock) {
         val path = modelDir.absolutePath
@@ -128,7 +221,7 @@ object DownloadedAudioTranscriber {
         if (existing != null && existing.modelPath == path) {
             return existing
         }
-        if (existing != null && activeRefs <= 1) {
+        if (existing != null && releaseCoordinator.activeRefCount() <= 1) {
             runCatching { existing.recognizer.release() }
         }
         val encoder = File(modelDir, EnglishAdSpeechModel.ENCODER_FILE).absolutePath
@@ -155,6 +248,7 @@ object DownloadedAudioTranscriber {
         val recognizer = OfflineRecognizer(assetManager = null, config = config)
         val loaded = CachedEngine(path, recognizer, vadPath)
         cachedEngine = loaded
+        releaseCoordinator.onModelLoaded()
         loaded
     }
 
@@ -178,39 +272,25 @@ object DownloadedAudioTranscriber {
 
     /** Reclaims the cached native Sherpa-ONNX recognizer. Safe to call any time off the UI thread. */
     fun releaseCachedModel() {
-        synchronized(modelLock) {
-            if (activeRefs > 0) return
-            unloadJob?.cancel()
-            unloadJob = null
-            runCatching { cachedEngine?.recognizer?.release() }
-            cachedEngine = null
+        releaseCoordinator.releaseNowIfIdle {
+            synchronized(modelLock) {
+                runCatching { cachedEngine?.recognizer?.release() }
+                cachedEngine = null
+            }
         }
     }
 
     /** Non-blocking version safe to invoke from the Main thread (e.g. settings toggles). */
     fun releaseCachedModelAsync() {
-        unloadScope.launch { releaseCachedModel() }
+        releaseCoordinator.requestReleaseAsync { releaseCachedModel() }
     }
 
     private fun onTranscribeStarted() {
-        synchronized(modelLock) {
-            activeRefs++
-            unloadJob?.cancel()
-            unloadJob = null
-        }
+        releaseCoordinator.onTranscribeStarted()
     }
 
     private fun onTranscribeFinished() {
-        synchronized(modelLock) {
-            activeRefs = (activeRefs - 1).coerceAtLeast(0)
-            if (activeRefs == 0) {
-                unloadJob?.cancel()
-                unloadJob = unloadScope.launch {
-                    delay(IDLE_UNLOAD_TIMEOUT_MS)
-                    releaseCachedModel()
-                }
-            }
-        }
+        releaseCoordinator.onTranscribeFinished { releaseCachedModel() }
     }
 
     /** Single-stream entry point for callers that already hold a [FileDescriptor]. */
@@ -284,14 +364,21 @@ object DownloadedAudioTranscriber {
     }
 
     /**
-     * Transcribes a downloaded episode file. Long files are split into 4-minute overlapping chunks
+     * Transcribes a downloaded episode file. Long files are split into 8-minute overlapping chunks
      * decoded in playhead-first order with CPU-aware concurrency (1 low-priority worker in background).
+     * When [playheadHint] is supplied, unclaimed chunks dynamically reorder if playback joins mid-scan.
+     * When [checkpointStore] and [checkpointFingerprint] are supplied, completed chunks are persisted
+     * atomically and reused on resume.
      */
-    suspend fun transcribe(
+    internal suspend fun transcribe(
         file: File,
         modelDir: File,
         startHintMs: Long = 0L,
         background: Boolean = false,
+        playheadHint: PlayheadHint? = null,
+        checkpointStore: AsrChunkCheckpointStore? = null,
+        checkpointFingerprint: String? = null,
+        onTranscriptReady: ((TranscriptionResult) -> Unit)? = null,
         onProgress: (Int) -> Unit = {},
         onPartialSegments: (segments: List<AdSpeechSegment>, silenceRangesMs: List<LongRange>) -> Unit = { _, _ -> },
     ): TranscriptionResult = withContext(cpuDispatcher) {
@@ -309,14 +396,18 @@ object DownloadedAudioTranscriber {
                             transcribeSingleStream(input.fd, engine, onProgress, onPartialSegments)
                         }
                     }
-                }
+                }.also { onTranscriptReady?.invoke(it) }
             }
+            val effectiveHint = playheadHint ?: PlayheadHint(startHintMs)
             return@withContext transcribeChunked(
                 file = file,
                 engine = engine,
-                startHintMs = startHintMs,
+                playheadHint = effectiveHint,
                 durationUs = durationUs,
                 background = background,
+                checkpointStore = checkpointStore,
+                checkpointFingerprint = checkpointFingerprint,
+                onTranscriptReady = onTranscriptReady,
                 onProgress = onProgress,
                 onPartialSegments = onPartialSegments,
             )
@@ -346,14 +437,91 @@ object DownloadedAudioTranscriber {
     private suspend fun transcribeChunked(
         file: File,
         engine: CachedEngine,
-        startHintMs: Long,
+        playheadHint: PlayheadHint,
         durationUs: Long,
         background: Boolean,
+        checkpointStore: AsrChunkCheckpointStore?,
+        checkpointFingerprint: String?,
+        onTranscriptReady: ((TranscriptionResult) -> Unit)?,
         onProgress: (Int) -> Unit,
         onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
-    ): TranscriptionResult = coroutineScope {
+    ): TranscriptionResult {
         val chunks = buildChunks(durationUs)
-        val order = playheadFirstOrder(chunks, startHintMs)
+        // Background WorkManager scans use a single low-priority worker to spare battery & keep
+        // decoder slots immediately available if playback starts on another episode.
+        val workerCount = if (background) 1 else minOf(foregroundWorkerLimit, chunks.size)
+        val checkpointSession = if (checkpointStore != null && !checkpointFingerprint.isNullOrBlank()) {
+            checkpointStore.openSession(
+                AsrChunkCheckpointStore.SessionKey(
+                    fingerprint = checkpointFingerprint,
+                    modelVersion = EnglishAdSpeechModel.MODEL_VERSION_ID,
+                    durationUs = durationUs,
+                ),
+            )
+        } else {
+            null
+        }
+        try {
+            val reusableVads = Array<Vad?>(workerCount) { null }
+            return try {
+                executeChunkedTranscription(
+                    chunks = chunks,
+                    durationUs = durationUs,
+                    playheadHint = playheadHint,
+                    workerCount = workerCount,
+                    checkpointSession = checkpointSession,
+                    onProgress = onProgress,
+                    onPartialSegments = onPartialSegments,
+                    workerDispatcher = cpuDispatcher,
+                ) { workerIndex, chunk, onDecodedPrimaryUs ->
+                    val vad = reusableVads[workerIndex] ?: createVad(engine.vadModelPath).also {
+                        reusableVads[workerIndex] = it
+                    }
+                    decoderBudget.withDecoder(background) {
+                        withThreadPriority(background) {
+                            vad.clear()
+                            vad.reset()
+                            decodeChunk(
+                                file = file,
+                                engine = engine,
+                                decodeStartUs = chunk.decodeStartUs,
+                                decodeEndUs = chunk.decodeEndUs,
+                                primaryStartUs = chunk.primaryStartUs,
+                                primaryEndUs = chunk.primaryEndUs,
+                                isLastChunk = chunk.index == chunks.lastIndex,
+                                sharedVad = vad,
+                                onDecodedPrimaryUs = onDecodedPrimaryUs,
+                            )
+                        }
+                    }
+                }.also { result ->
+                    onTranscriptReady?.invoke(result)
+                    runCatching { checkpointSession?.deleteAll() }
+                }
+            } finally {
+                for (vad in reusableVads) {
+                    runCatching { vad?.release() }
+                }
+            }
+        } finally {
+            checkpointSession?.close()
+            if (checkpointStore != null) {
+                runCatching { checkpointStore.pruneInactive() }
+            }
+        }
+    }
+
+    internal suspend fun executeChunkedTranscription(
+        chunks: List<ChunkSpec>,
+        durationUs: Long,
+        playheadHint: PlayheadHint,
+        workerCount: Int,
+        checkpointSession: AsrChunkCheckpointStore.Session? = null,
+        onProgress: (Int) -> Unit = {},
+        onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit = { _, _ -> },
+        workerDispatcher: CoroutineDispatcher = cpuDispatcher,
+        decodeChunk: suspend (workerIndex: Int, chunk: ChunkSpec, onDecodedPrimaryUs: (Long) -> Unit) -> ChunkResult,
+    ): TranscriptionResult = coroutineScope {
         val emitLock = Mutex()
         val segmentsByChunk = ConcurrentHashMap<Int, List<AdSpeechSegment>>()
         val silenceByChunk = ConcurrentHashMap<Int, List<LongRange>>()
@@ -365,7 +533,7 @@ object DownloadedAudioTranscriber {
             chunkProgressUs.set(chunkIndex, decodedPrimaryUs)
             var totalUs = 0L
             for (i in 0 until chunks.size) totalUs += chunkProgressUs.get(i)
-            val percent = ((totalUs * 100L) / durationUs).toInt().coerceIn(0, 99)
+            val percent = if (durationUs > 0L) ((totalUs * 100L) / durationUs).toInt().coerceIn(0, 99) else 0
             val prev = lastReportedPercent.get()
             if (percent > prev && lastReportedPercent.compareAndSet(prev, percent)) {
                 onProgress(percent)
@@ -397,44 +565,53 @@ object DownloadedAudioTranscriber {
             }
         }
 
-        // Background WorkManager scans use a single low-priority worker to spare battery & keep
-        // decoder slots immediately available if playback starts on another episode.
-        val workerCount = if (background) 1 else minOf(foregroundWorkerLimit, order.size)
-        val next = AtomicInteger()
-        List(workerCount) {
-            async(cpuDispatcher) {
-                val reusableVad = createVad(engine.vadModelPath)
-                try {
-                    while (true) {
-                        val slot = next.getAndIncrement()
-                        if (slot >= order.size) break
-                        val index = order[slot]
-                        val chunk = chunks[index]
-                        val result = decoderBudget.withDecoder(background) {
-                            withThreadPriority(background) {
-                                reusableVad.clear()
-                                reusableVad.reset()
-                                decodeChunk(
-                                    file = file,
-                                    engine = engine,
-                                    decodeStartUs = chunk.decodeStartUs,
-                                    decodeEndUs = chunk.decodeEndUs,
-                                    primaryStartUs = chunk.primaryStartUs,
-                                    primaryEndUs = chunk.primaryEndUs,
-                                    isLastChunk = index == chunks.lastIndex,
-                                    sharedVad = reusableVad,
-                                    onDecodedPrimaryUs = { decodedUs -> reportChunkProgress(index, decodedUs) },
-                                )
-                            }
-                        }
-                        segmentsByChunk[index] = result.segments
-                        silenceByChunk[index] = result.silenceRangesMs
-                        completed += index
-                        reportChunkProgress(index, chunk.primaryEndUs - chunk.primaryStartUs)
-                        emitPartial(chunk)
+        val restoredChunks = mutableListOf<ChunkSpec>()
+        if (checkpointSession != null) {
+            for (chunk in chunks) {
+                val saved = checkpointSession.read(chunk)
+                if (saved != null) {
+                    segmentsByChunk[chunk.index] = saved.segments
+                    silenceByChunk[chunk.index] = saved.silenceRangesMs
+                    completed += chunk.index
+                    chunkProgressUs.set(chunk.index, chunk.primaryEndUs - chunk.primaryStartUs)
+                    restoredChunks += chunk
+                }
+            }
+        }
+
+        val scheduler = ChunkScheduler(
+            chunks = chunks,
+            initialStartHintMs = playheadHint.currentHintMs(),
+            preCompletedIndices = completed,
+        )
+        val latestHint = playheadHint.attach { newHintMs -> scheduler.promote(newHintMs) }
+        scheduler.promote(latestHint)
+
+        if (restoredChunks.isNotEmpty()) {
+            val firstRestored = restoredChunks.first()
+            reportChunkProgress(firstRestored.index, firstRestored.primaryEndUs - firstRestored.primaryStartUs)
+            for (chunk in restoredChunks) {
+                emitPartial(chunk)
+            }
+        }
+
+        val effectiveWorkers = workerCount.coerceIn(1, chunks.size.coerceAtLeast(1))
+        List(effectiveWorkers) { workerIndex ->
+            async(workerDispatcher) {
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val chunk = scheduler.claimNext() ?: break
+                    val result = decodeChunk(workerIndex, chunk) { decodedUs ->
+                        reportChunkProgress(chunk.index, decodedUs)
                     }
-                } finally {
-                    runCatching { reusableVad.release() }
+                    if (checkpointSession != null) {
+                        runCatching { checkpointSession.write(chunk, result) }
+                    }
+                    segmentsByChunk[chunk.index] = result.segments
+                    silenceByChunk[chunk.index] = result.silenceRangesMs
+                    completed += chunk.index
+                    reportChunkProgress(chunk.index, chunk.primaryEndUs - chunk.primaryStartUs)
+                    emitPartial(chunk)
                 }
             }
         }.awaitAll()

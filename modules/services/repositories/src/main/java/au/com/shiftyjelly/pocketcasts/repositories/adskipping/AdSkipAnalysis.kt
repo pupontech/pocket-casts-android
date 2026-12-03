@@ -1,7 +1,9 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.AsrChunkCheckpointStore
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.PlayheadHint
 import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager
 import au.com.shiftyjelly.pocketcasts.repositories.shownotes.ShowNotesManager
 import au.com.shiftyjelly.pocketcasts.repositories.transcript.TranscriptManager
@@ -48,9 +50,24 @@ class AdSkipAnalysis @Inject constructor(
 ) {
     private val registry = ConcurrentHashMap<String, ActiveScan>()
     private val transcriptCache by lazy { TranscriptClassificationCache(cacheDirectory(), MAX_CACHE_ENTRIES) }
+    private val checkpointStore by lazy { AsrChunkCheckpointStore(asrCheckpointDirectory()) }
     private val backgroundMutex = Mutex()
     private val foregroundActive = MutableStateFlow(0)
     private val cacheWriteCount = AtomicInteger(0)
+
+    internal var transcribeOverride: (
+        suspend (
+            file: File,
+            modelDir: File,
+            background: Boolean,
+            playheadHint: PlayheadHint,
+            checkpointStore: AsrChunkCheckpointStore,
+            fingerprint: String,
+            onTranscriptReady: (DownloadedAudioTranscriber.TranscriptionResult) -> Unit,
+            onProgress: (Int) -> Unit,
+            onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
+        ) -> DownloadedAudioTranscriber.TranscriptionResult
+    )? = null
 
     @Volatile
     private var legacyCleanupDone = false
@@ -347,9 +364,13 @@ class AdSkipAnalysis @Inject constructor(
             val progress = MutableStateFlow(0)
             val partials = MutableSharedFlow<List<AdSkipInterval>>(replay = 1, extraBufferCapacity = 64)
             val result = CompletableDeferred<List<AdSkipInterval>>()
-            val scan = ActiveScan(progress, partials, result)
+            val playheadHint = PlayheadHint(startHintMs)
+            val scan = ActiveScan(progress, partials, result, playheadHint)
             val previous = registry.putIfAbsent(cacheKey, scan)
             if (previous != null) {
+                if (!background) {
+                    previous.playheadHint.promote(startHintMs)
+                }
                 try {
                     return attachTo(previous, onProgress, onPartialIntervals)
                 } catch (_: CancellationException) {
@@ -368,7 +389,7 @@ class AdSkipAnalysis @Inject constructor(
                     cacheKey = cacheKey,
                     config = config,
                     background = background,
-                    startHintMs = startHintMs,
+                    playheadHint = playheadHint,
                     episodeContext = episodeContext,
                     progress = progress,
                     partials = partials,
@@ -395,7 +416,7 @@ class AdSkipAnalysis @Inject constructor(
         cacheKey: String,
         config: LlmConfig,
         background: Boolean,
-        startHintMs: Long,
+        playheadHint: PlayheadHint,
         episodeContext: EpisodeAdContext?,
         progress: MutableStateFlow<Int>,
         partials: MutableSharedFlow<List<AdSkipInterval>>,
@@ -429,21 +450,42 @@ class AdSkipAnalysis @Inject constructor(
             cachedTranscript
         } else {
             val modelDir = model.directory()
-            DownloadedAudioTranscriber.transcribe(
-                file = file,
-                modelDir = modelDir,
-                background = background,
-                startHintMs = startHintMs,
-                onProgress = { reportProgress(it) },
-                onPartialSegments = { segments, silenceRangesMs ->
-                    val detected = AdDetector.detect(segments, silenceRangesMs)
-                    if (detected.isNotEmpty()) reportPartials(detected)
-                },
-            ).also { fresh ->
+            val persistTranscript: (DownloadedAudioTranscriber.TranscriptionResult) -> Unit = { fresh ->
                 runCatching {
                     AsrTranscriptCache.write(asrCacheEntry, fresh)
                     AdSkipCache.prune(asrCacheDirectory(), MAX_ASR_CACHE_ENTRIES)
                 }
+            }
+            val partialHandler: (List<AdSpeechSegment>, List<LongRange>) -> Unit = { segments, silenceRangesMs ->
+                val detected = AdDetector.detect(segments, silenceRangesMs)
+                if (detected.isNotEmpty()) reportPartials(detected)
+            }
+            val override = transcribeOverride
+            if (override != null) {
+                override(
+                    file,
+                    modelDir,
+                    background,
+                    playheadHint,
+                    checkpointStore,
+                    fingerprint,
+                    persistTranscript,
+                    ::reportProgress,
+                    partialHandler,
+                )
+            } else {
+                DownloadedAudioTranscriber.transcribe(
+                    file = file,
+                    modelDir = modelDir,
+                    startHintMs = playheadHint.currentHintMs(),
+                    background = background,
+                    playheadHint = playheadHint,
+                    checkpointStore = checkpointStore,
+                    checkpointFingerprint = fingerprint,
+                    onTranscriptReady = persistTranscript,
+                    onProgress = { reportProgress(it) },
+                    onPartialSegments = partialHandler,
+                )
             }
         }
 
@@ -504,6 +546,8 @@ class AdSkipAnalysis @Inject constructor(
 
     private fun asrCacheDirectory(): File = File(cacheDirectory(), ASR_CACHE_SUBDIR)
 
+    private fun asrCheckpointDirectory(): File = File(cacheDirectory(), ASR_CHECKPOINT_SUBDIR)
+
     private fun cacheFileFor(fingerprint: String): File = File(cacheDirectory(), fingerprint)
 
     private fun asrCacheFileFor(fingerprint: String): File = File(asrCacheDirectory(), "asr-${EnglishAdSpeechModel.MODEL_VERSION_ID}-$fingerprint.gz")
@@ -528,11 +572,13 @@ class AdSkipAnalysis @Inject constructor(
         val progress: MutableStateFlow<Int>,
         val partials: MutableSharedFlow<List<AdSkipInterval>>,
         val result: CompletableDeferred<List<AdSkipInterval>>,
+        val playheadHint: PlayheadHint,
     )
 
     private companion object {
         const val CACHE_DIR_NAME = "ad-skip-v6"
         const val ASR_CACHE_SUBDIR = "asr"
+        const val ASR_CHECKPOINT_SUBDIR = "asr-checkpoints"
         const val MAX_CACHE_ENTRIES = 500
         const val MAX_ASR_CACHE_ENTRIES = 12
         const val PRUNE_EVERY_N_WRITES = 16

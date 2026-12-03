@@ -83,6 +83,13 @@ class AdSkipPlaybackController @Inject constructor(
     @Volatile
     private var activeSponsorChapterRanges = emptyList<LongRange>()
 
+    @Volatile
+    private var wasFeatureEnabled: Boolean = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)
+
+    internal var releaseCachedModel: () -> Unit = {
+        DownloadedAudioTranscriber.releaseCachedModelAsync()
+    }
+
     val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
         .map { it?.suggestion }
         .stateIn(applicationScope, SharingStarted.Eagerly, null)
@@ -240,9 +247,6 @@ class AdSkipPlaybackController @Inject constructor(
     fun refresh() {
         val currentHost = host ?: return
         currentHost.playbackScope.launch {
-            if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
-                DownloadedAudioTranscriber.releaseCachedModelAsync()
-            }
             currentHost.reapplyChapters(latestRawChapters)
             val episode = currentHost.getCurrentEpisode()
             if (episode == null) {
@@ -260,6 +264,9 @@ class AdSkipPlaybackController @Inject constructor(
             currentHost.ensureChaptersObserved(episode.uuid)
         }
         val currentPlayer = currentHost.currentPlayer()
+        if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
+            wasFeatureEnabled = true
+        }
         if (!isAdSkipEnabledFor(episode) ||
             Util.getAppPlatform(application) != AppPlatform.Phone ||
             isCastConnected || !episode.isAudio || currentPlayer?.isRemote != false
@@ -467,6 +474,9 @@ class AdSkipPlaybackController @Inject constructor(
         allowAutoSkip: Boolean = true,
     ) {
         val currentHost = host ?: return
+        if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
+            wasFeatureEnabled = true
+        }
         if (!isAdSkipEnabledFor(episode)) {
             clear()
             return
@@ -583,16 +593,27 @@ class AdSkipPlaybackController @Inject constructor(
 
     @Synchronized
     fun clear() {
-        if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
-            DownloadedAudioTranscriber.releaseCachedModelAsync()
+        val featureDisabled = !FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)
+        val transitionedToDisabled = featureDisabled && wasFeatureEnabled
+        if (featureDisabled) {
+            wasFeatureEnabled = false
         }
-        if (adSkipAnalysisJob == null && fingerprintObserverJob == null && adSkipState.value == null) return
+        val hadActiveWork = adSkipAnalysisJob != null || fingerprintObserverJob != null || adSkipState.value != null
+        if (!hadActiveWork) {
+            if (transitionedToDisabled) {
+                releaseCachedModel()
+            }
+            return
+        }
         adSkipGeneration.incrementAndGet()
         adSkipAnalysisJob?.cancel()
         adSkipAnalysisJob = null
         fingerprintObserverJob?.cancel()
         fingerprintObserverJob = null
         adSkipState.value = null
+        if (featureDisabled) {
+            releaseCachedModel()
+        }
     }
 
     fun skipSuggestedAd(interval: AdSkipInterval) {

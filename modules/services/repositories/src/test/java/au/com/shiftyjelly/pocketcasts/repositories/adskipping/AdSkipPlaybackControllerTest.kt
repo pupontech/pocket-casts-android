@@ -112,6 +112,7 @@ class AdSkipPlaybackControllerTest {
         whenever(host.currentPlayer()).thenReturn(player)
         whenever(host.playbackScope).thenReturn(backgroundScope)
         whenever(host.isPlaying()).thenReturn(true)
+        whenever(host.isCastConnected()).thenReturn(false)
         whenever(host.currentPlaybackState()).thenReturn(PlaybackState(durationMs = 120_000, positionMs = 0))
         val analysis = mock<AdSkipAnalysis>()
         whenever(analysis.modelState).thenReturn(MutableStateFlow(EnglishAdSpeechModel.State.Installed))
@@ -192,5 +193,70 @@ class AdSkipPlaybackControllerTest {
         mappingVersion.value = 1L
         runCurrent()
         assertEquals(shiftedInterval, controller.adIntervals.value)
+    }
+
+    @Test
+    fun `disabled playback ticks are idle and release model only on disable transition`() = runTest {
+        var featureEnabled = false
+        val flags = mock<FeatureProvider>()
+        whenever(flags.hasFeature(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenReturn(true)
+        whenever(flags.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenAnswer { featureEnabled }
+        FeatureFlag.initialize(listOf(flags))
+
+        val context = mock<Context>()
+        val packages = mock<PackageManager>()
+        whenever(context.packageManager).thenReturn(packages)
+        whenever(context.packageName).thenReturn("test")
+        whenever(packages.getApplicationInfo("test", PackageManager.GET_META_DATA)).thenReturn(mock<ApplicationInfo>())
+        val episode = mock<PodcastEpisode>()
+        whenever(episode.uuid).thenReturn("ep-idle")
+        whenever(episode.podcastUuid).thenReturn("pod-idle")
+        whenever(episode.isAudio).thenReturn(true)
+        val player = mock<Player>()
+        val host = mock<AdSkipPlaybackController.Host>()
+        whenever(host.getCurrentEpisode()).thenReturn(episode)
+        whenever(host.currentPlayer()).thenReturn(player)
+        whenever(host.playbackScope).thenReturn(backgroundScope)
+        whenever(host.isPlaying()).thenReturn(true)
+        whenever(host.isCastConnected()).thenReturn(false)
+        whenever(host.currentPlaybackState()).thenReturn(PlaybackState(durationMs = 120_000, positionMs = 0))
+        val analysis = mock<AdSkipAnalysis>()
+        whenever(analysis.modelState).thenReturn(MutableStateFlow(EnglishAdSpeechModel.State.Installed))
+        whenever(analysis.fingerprintMappingVersion).thenReturn(MutableStateFlow(0L))
+        whenever(analysis.fastAnalysis("pod-idle", "ep-idle", 120_000, null)).thenReturn(
+            FastAdAnalysisResult(emptyList(), true, false, true),
+        )
+        val prefs = mock<AdSkipPreferences>()
+        whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
+        whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getPodcastMode("pod-idle")).thenReturn(PodcastAdSkipMode.AUTO)
+
+        var releaseCalls = 0
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs).apply {
+            releaseCachedModel = { releaseCalls++ }
+        }
+        controller.bind(host)
+
+        // 60 disabled ticks while already disabled -> zero release jobs scheduled.
+        repeat(60) { tick ->
+            controller.onPositionUpdated(episode, tick * 1_000)
+        }
+        assertEquals(0, releaseCalls)
+
+        // Enable, prepare, then disable -> releases once on transition, then zero on repeated disabled ticks.
+        featureEnabled = true
+        controller.prepare(episode, false)
+        runCurrent()
+        assertEquals(0, releaseCalls)
+
+        featureEnabled = false
+        controller.refresh()
+        runCurrent()
+        assertEquals(1, releaseCalls)
+
+        repeat(60) { tick ->
+            controller.onPositionUpdated(episode, tick * 1_000)
+        }
+        assertEquals(1, releaseCalls)
     }
 }

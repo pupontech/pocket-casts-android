@@ -1,17 +1,35 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.AsrChunkCheckpointStore
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DecoderBudget
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.PlayheadHint
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SilenceDetector
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DownloadedAudioTranscriberTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
     @Test
     fun `playback gets the next shared decoder and cancellation releases capacity`() = runTest {
         val budget = DecoderBudget(3)
@@ -167,5 +185,308 @@ class DownloadedAudioTranscriberTest {
             listOf(100L..800L, 1_000L..1_500L),
             DownloadedAudioTranscriber.mergeSilenceRanges(listOf(100L..500L, 400L..800L, 1_000L..1_500L)),
         )
+    }
+
+    @Test
+    fun `promoting playhead mid-scan reorders unclaimed chunks to minute 56 while preserving chunk 0 and final intervals`() = runTest {
+        val durationUs = 72 * 60 * 1_000_000L
+        val chunks = DownloadedAudioTranscriber.buildChunks(durationUs)
+        assertEquals(9, chunks.size)
+
+        // Synthetic sponsor read inside chunk 7 (minute 56..64) and normal speech elsewhere.
+        fun syntheticChunk(chunk: DownloadedAudioTranscriber.ChunkSpec): DownloadedAudioTranscriber.ChunkResult {
+            val baseMs = chunk.primaryStartUs / 1000L
+            return if (chunk.index == 7) {
+                val words = listOf(
+                    "this", "episode", "is", "brought", "to", "you", "by", "acme",
+                    "go", "to", "acme", "dot", "com", "slash", "pod", "and", "use",
+                    "promo", "code", "save", "twenty", "percent", "off", "today",
+                    "now", "back", "to", "the", "show",
+                )
+                val segs = words.mapIndexed { idx, w ->
+                    val start = baseMs + 20_000L + idx * 1_000L
+                    AdSpeechSegment(start, start + 900L, w)
+                }
+                DownloadedAudioTranscriber.ChunkResult(
+                    segments = segs,
+                    silenceRangesMs = listOf((baseMs + 19_000L)..(baseMs + 20_000L), (baseMs + 49_000L)..(baseMs + 50_000L)),
+                )
+            } else {
+                DownloadedAudioTranscriber.ChunkResult(
+                    segments = listOf(AdSpeechSegment(baseMs + 1_000L, baseMs + 2_000L, "discussion")),
+                    silenceRangesMs = listOf((baseMs + 5_000L)..(baseMs + 5_600L)),
+                )
+            }
+        }
+
+        // Uninterrupted baseline scan.
+        val baselineResult = DownloadedAudioTranscriber.executeChunkedTranscription(
+            chunks = chunks,
+            durationUs = durationUs,
+            playheadHint = PlayheadHint(0L),
+            workerCount = 1,
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            decodeChunk = { _, chunk, _ -> syntheticChunk(chunk) },
+        )
+        val baselineIntervals = AdDetector.detect(baselineResult.segments, baselineResult.silenceRangesMs)
+        assertTrue("Expected sponsor interval in baseline", baselineIntervals.isNotEmpty())
+
+        // Background scan starts at 0; while chunk 0 is in flight, playback resumes at minute 56.
+        val chunk0Started = CompletableDeferred<Unit>()
+        val releaseChunk0 = CompletableDeferred<Unit>()
+        val claimedOrder = CopyOnWriteArrayList<Int>()
+        val hint = PlayheadHint(0L)
+        var firstRelevantMarkerTimeMs: Long? = null
+        val startVirtualMs = testScheduler.currentTime
+
+        val scanDeferred = async {
+            DownloadedAudioTranscriber.executeChunkedTranscription(
+                chunks = chunks,
+                durationUs = durationUs,
+                playheadHint = hint,
+                workerCount = 1,
+                workerDispatcher = StandardTestDispatcher(testScheduler),
+                onPartialSegments = { segs, silences ->
+                    val detected = AdDetector.detect(segs, silences)
+                    if (firstRelevantMarkerTimeMs == null && detected.any { it.startMs >= 56 * 60 * 1000L }) {
+                        firstRelevantMarkerTimeMs = testScheduler.currentTime - startVirtualMs
+                    }
+                },
+                decodeChunk = { _, chunk, _ ->
+                    claimedOrder += chunk.index
+                    if (chunk.index == 0) {
+                        chunk0Started.complete(Unit)
+                        releaseChunk0.await()
+                    }
+                    delay(1_000L)
+                    syntheticChunk(chunk)
+                },
+            )
+        }
+
+        chunk0Started.await()
+        hint.promote(56 * 60 * 1000L)
+        releaseChunk0.complete(Unit)
+
+        val promotedResult = scanDeferred.await()
+        val totalScanTimeMs = testScheduler.currentTime - startVirtualMs
+        val promotedIntervals = AdDetector.detect(promotedResult.segments, promotedResult.silenceRangesMs)
+
+        // Chunk 0 stayed in flight, next claimed chunk covered minute 56 (chunk 7), every chunk decoded once.
+        assertEquals(0, claimedOrder[0])
+        assertEquals(7, claimedOrder[1])
+        assertEquals(9, claimedOrder.size)
+        assertEquals((0..8).toSet(), claimedOrder.toSet())
+        assertEquals(baselineResult, promotedResult)
+        assertEquals(baselineIntervals, promotedIntervals)
+        assertTrue(
+            "Expected first relevant marker (${firstRelevantMarkerTimeMs}ms) well before total scan (${totalScanTimeMs}ms)",
+            (firstRelevantMarkerTimeMs ?: Long.MAX_VALUE) < totalScanTimeMs / 2,
+        )
+    }
+
+    @Test
+    fun `checkpointing resumes remaining chunks including empty chunks handles corruption and isolates changed downloads`() = runTest {
+        val durationUs = 40 * 60 * 1_000_000L // 5 chunks
+        val chunks = DownloadedAudioTranscriber.buildChunks(durationUs)
+        val storeDir = temporaryFolder.newFolder("checkpoints")
+        val store = AsrChunkCheckpointStore(storeDir, maxSessions = 2, maxTotalBytes = 1024 * 1024)
+
+        val fileV1 = temporaryFolder.newFile("episode-same-uuid.mp3").apply {
+            writeBytes(ByteArray(128 * 1024) { (it % 199).toByte() })
+        }
+        val fpV1 = fastAdSkipFingerprint(fileV1)
+        val keyV1 = AsrChunkCheckpointStore.SessionKey(
+            fingerprint = fpV1,
+            modelVersion = EnglishAdSpeechModel.MODEL_VERSION_ID,
+            durationUs = durationUs,
+        )
+
+        fun syntheticChunk(chunk: DownloadedAudioTranscriber.ChunkSpec): DownloadedAudioTranscriber.ChunkResult {
+            val baseMs = chunk.primaryStartUs / 1000L
+            return when (chunk.index) {
+                1 -> DownloadedAudioTranscriber.ChunkResult(emptyList(), emptyList())
+
+                // valid empty chunk
+                3 -> {
+                    val words = listOf(
+                        "sponsored", "by", "widget", "visit", "widget", "dot", "com",
+                        "slash", "show", "use", "code", "widget", "for", "twenty",
+                        "percent", "off", "back", "to", "the", "episode",
+                    )
+                    DownloadedAudioTranscriber.ChunkResult(
+                        segments = words.mapIndexed { i, w ->
+                            AdSpeechSegment(baseMs + 10_000L + i * 1_000L, baseMs + 10_900L + i * 1_000L, w)
+                        },
+                        silenceRangesMs = listOf((baseMs + 9_000L)..(baseMs + 10_000L), (baseMs + 30_000L)..(baseMs + 31_000L)),
+                    )
+                }
+
+                else -> DownloadedAudioTranscriber.ChunkResult(
+                    segments = listOf(AdSpeechSegment(baseMs + 500L, baseMs + 1_500L, "word${chunk.index}")),
+                    silenceRangesMs = listOf((baseMs + 2_000L)..(baseMs + 2_600L)),
+                )
+            }
+        }
+
+        // Uninterrupted baseline.
+        val baseline = DownloadedAudioTranscriber.executeChunkedTranscription(
+            chunks = chunks,
+            durationUs = durationUs,
+            playheadHint = PlayheadHint(0L),
+            workerCount = 1,
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            decodeChunk = { _, chunk, _ -> syntheticChunk(chunk) },
+        )
+        val baselineIntervals = AdDetector.detect(baseline.segments, baseline.silenceRangesMs)
+
+        // First run: cancel after 2 completed chunks (0 and valid empty chunk 1).
+        val firstRunDecoded = mutableListOf<Int>()
+        try {
+            store.openSession(keyV1).use { session ->
+                DownloadedAudioTranscriber.executeChunkedTranscription(
+                    chunks = chunks,
+                    durationUs = durationUs,
+                    playheadHint = PlayheadHint(0L),
+                    workerCount = 1,
+                    checkpointSession = session,
+                    workerDispatcher = StandardTestDispatcher(testScheduler),
+                    decodeChunk = { _, chunk, _ ->
+                        if (firstRunDecoded.size == 2) throw CancellationException("simulated cancel")
+                        firstRunDecoded += chunk.index
+                        syntheticChunk(chunk)
+                    },
+                )
+            }
+        } catch (_: CancellationException) {
+            // expected
+        }
+        assertEquals(listOf(0, 1), firstRunDecoded)
+
+        // Second run: resumes and decodes ONLY remaining chunks 2, 3, 4 (chunk 1 empty checkpoint reused!).
+        val resumedDecoded = mutableListOf<Int>()
+        val resumed = store.openSession(keyV1).use { session ->
+            DownloadedAudioTranscriber.executeChunkedTranscription(
+                chunks = chunks,
+                durationUs = durationUs,
+                playheadHint = PlayheadHint(0L),
+                workerCount = 1,
+                checkpointSession = session,
+                workerDispatcher = StandardTestDispatcher(testScheduler),
+                decodeChunk = { _, chunk, _ ->
+                    resumedDecoded += chunk.index
+                    syntheticChunk(chunk)
+                },
+            )
+        }
+        assertEquals(listOf(2, 3, 4), resumedDecoded)
+        assertEquals(baseline, resumed)
+        assertEquals(baselineIntervals, AdDetector.detect(resumed.segments, resumed.silenceRangesMs))
+
+        // Corrupt chunk 0 checkpoint -> only chunk 0 re-decodes and recovers cleanly.
+        val sessionDir = File(storeDir, keyV1.directoryName())
+        File(sessionDir, "chunk-0.gz").writeBytes(byteArrayOf(0x1f, 0x00, 0x42, 0x99.toByte()))
+        val afterCorruptDecoded = mutableListOf<Int>()
+        val afterCorrupt = store.openSession(keyV1).use { session ->
+            DownloadedAudioTranscriber.executeChunkedTranscription(
+                chunks = chunks,
+                durationUs = durationUs,
+                playheadHint = PlayheadHint(0L),
+                workerCount = 1,
+                checkpointSession = session,
+                workerDispatcher = StandardTestDispatcher(testScheduler),
+                decodeChunk = { _, chunk, _ ->
+                    afterCorruptDecoded += chunk.index
+                    syntheticChunk(chunk)
+                },
+            )
+        }
+        assertEquals(listOf(0), afterCorruptDecoded)
+        assertEquals(baseline, afterCorrupt)
+
+        // Changed download using the SAME episode file path/UUID -> different fingerprint, fresh decode.
+        fileV1.writeBytes(ByteArray(128 * 1024) { ((it + 7) % 199).toByte() })
+        val fpV2 = fastAdSkipFingerprint(fileV1)
+        assertNotEquals(fpV1, fpV2)
+        val keyV2 = keyV1.copy(fingerprint = fpV2)
+        val changedDownloadDecoded = mutableListOf<Int>()
+        store.openSession(keyV2).use { session ->
+            DownloadedAudioTranscriber.executeChunkedTranscription(
+                chunks = chunks,
+                durationUs = durationUs,
+                playheadHint = PlayheadHint(0L),
+                workerCount = 1,
+                checkpointSession = session,
+                workerDispatcher = StandardTestDispatcher(testScheduler),
+                decodeChunk = { _, chunk, _ ->
+                    changedDownloadDecoded += chunk.index
+                    syntheticChunk(chunk)
+                },
+            )
+        }
+        assertEquals(listOf(0, 1, 2, 3, 4), changedDownloadDecoded)
+
+        // Pruning bounds sessions to maxSessions=2 while NEVER evicting an active session mid-scan.
+        val activeKey = keyV1.copy(fingerprint = "active-scan-fp")
+        val oldKey = keyV1.copy(fingerprint = "old-scan-fp")
+        store.openSession(oldKey).use { it.write(chunks[0], syntheticChunk(chunks[0])) }
+        val oldDir = File(storeDir, oldKey.directoryName())
+        oldDir.listFiles()?.forEach { it.setLastModified(1_000L) }
+        oldDir.setLastModified(1_000L)
+
+        store.openSession(activeKey).use { activeSession ->
+            activeSession.write(chunks[0], syntheticChunk(chunks[0]))
+            // Make active directory appear oldest on disk; prune must still protect it!
+            val activeDir = File(storeDir, activeKey.directoryName())
+            activeDir.listFiles()?.forEach { it.setLastModified(1L) }
+            activeDir.setLastModified(1L)
+            store.pruneInactive()
+            assertTrue(activeDir.isDirectory)
+            assertFalse(oldDir.exists())
+        }
+    }
+
+    @Test
+    fun `model release coordinator schedules zero idle jobs and defers release during active scans`() {
+        var scheduledCount = 0
+        var lastDelayMs = -1L
+        var pendingAction: (() -> Unit)? = null
+        var releaseCount = 0
+        val coordinator = DownloadedAudioTranscriber.ModelReleaseCoordinator(
+            idleUnloadDelayMs = 60_000L,
+            scheduleJob = { delayMs, action ->
+                scheduledCount++
+                lastDelayMs = delayMs
+                pendingAction = action
+                Job()
+            },
+        )
+
+        // Repeated release requests while idle and unloaded schedule zero jobs.
+        repeat(20) {
+            assertFalse(coordinator.requestReleaseAsync { releaseCount++ })
+        }
+        assertEquals(0, scheduledCount)
+        assertEquals(0, releaseCount)
+
+        // Active scan loads model; disabling mid-scan defers release without unloading live model.
+        coordinator.onTranscribeStarted()
+        coordinator.onModelLoaded()
+        assertFalse(coordinator.requestReleaseAsync { coordinator.releaseNowIfIdle { releaseCount++ } })
+        assertEquals(0, scheduledCount)
+        assertEquals(0, releaseCount)
+
+        // When scan finishes, deferred release schedules immediately (delay 0ms) and unloads safely.
+        coordinator.onTranscribeFinished { coordinator.releaseNowIfIdle { releaseCount++ } }
+        assertEquals(1, scheduledCount)
+        assertEquals(0L, lastDelayMs)
+        pendingAction?.invoke()
+        assertEquals(1, releaseCount)
+
+        // Subsequent release requests once unloaded schedule zero additional jobs.
+        repeat(10) {
+            assertFalse(coordinator.requestReleaseAsync { coordinator.releaseNowIfIdle { releaseCount++ } })
+        }
+        assertEquals(1, scheduledCount)
     }
 }

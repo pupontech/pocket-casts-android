@@ -122,12 +122,16 @@ private fun BetaFeaturesPage(
                     val secondaryText = if (feature.featureFlag == Feature.LOCAL_DOWNLOAD_AD_SKIP) {
                         when (adSpeechModelState) {
                             EnglishAdSpeechModel.State.NotDownloaded -> stringResource(R.string.settings_local_ad_skip_model_not_downloaded)
+
                             is EnglishAdSpeechModel.State.Downloading -> stringResource(
                                 R.string.settings_local_ad_skip_model_downloading,
                                 adSpeechModelState.progressPercent,
                             )
+
                             EnglishAdSpeechModel.State.Extracting -> stringResource(R.string.settings_local_ad_skip_model_extracting)
+
                             EnglishAdSpeechModel.State.Installed -> stringResource(R.string.settings_local_ad_skip_model_installed)
+
                             is EnglishAdSpeechModel.State.Failed -> stringResource(
                                 R.string.settings_local_ad_skip_model_failed,
                                 adSpeechModelState.message,
