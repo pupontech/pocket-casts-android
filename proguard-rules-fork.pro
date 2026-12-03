@@ -1,17 +1,9 @@
-# Fork-specific R8/ProGuard keep rules for local Vosk ASR and ad-skipping components.
+# Fork-specific R8/ProGuard keep rules for local Sherpa-ONNX ASR/VAD and ad-skipping components.
 # Applied only when building personal/daily-driver with -PforkMinify=true.
 
-# Vosk on-device speech recognition & JNA native bindings
--keep class org.vosk.** { *; }
--keep class com.sun.jna.** { *; }
--keep class * implements com.sun.jna.** { *; }
--keepclassmembers class * extends com.sun.jna.Structure {
-    public <fields>;
-}
--dontwarn org.vosk.**
--dontwarn com.sun.jna.**
--dontwarn java.awt.**
--dontwarn javax.swing.**
+# Sherpa-ONNX on-device speech recognition & Silero VAD JNI bindings
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
 
 # HiltWorker used for background download ad-skipping scans
 -keep class au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanWorker { *; }
