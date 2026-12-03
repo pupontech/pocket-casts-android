@@ -57,4 +57,11 @@ class AdSkipStatusBannerTest {
         assertEquals("0:30", formatAdDuration(30_000L))
         assertEquals("1:05:20", formatAdDuration((65 * 60 + 20) * 1000L))
     }
+
+    @Test
+    fun `formatReadyBannerText appends scan source label only when present`() {
+        assertEquals("Ad scan complete · No ads detected", formatReadyBannerText("Ad scan complete · No ads detected", null))
+        assertEquals("Ad scan complete · No ads detected (Transcript)", formatReadyBannerText("Ad scan complete · No ads detected", "Transcript"))
+        assertEquals("2 ads detected · Next at 05:00 (Parakeet)", formatReadyBannerText("2 ads detected · Next at 05:00", "Parakeet"))
+    }
 }

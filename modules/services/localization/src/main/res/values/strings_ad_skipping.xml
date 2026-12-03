@@ -16,6 +16,10 @@
     <string name="ad_skip_ready_count">%1$d ads detected</string>
     <string name="ad_skip_ready_count_one">1 ad detected</string>
     <string name="ad_skip_ready_none">Ad scan complete · No ads detected</string>
+    <string name="ad_skip_source_transcript">Transcript</string>
+    <string name="ad_skip_source_parakeet">Parakeet</string>
+    <string name="ad_skip_source_zipformer">Zipformer</string>
+    <string name="ad_skip_source_stream">Stream</string>
     <string name="ad_skip_sponsor_chapters_one">Skipping 1 sponsor chapter</string>
     <string name="ad_skip_sponsor_chapters_many">Skipping %1$d sponsor chapters</string>
     <string name="ad_skip_failed">Ad scan unavailable: %1$s</string>

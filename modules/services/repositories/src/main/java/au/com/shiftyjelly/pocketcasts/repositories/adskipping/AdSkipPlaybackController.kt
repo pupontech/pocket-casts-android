@@ -134,7 +134,11 @@ class AdSkipPlaybackController @Inject constructor(
 
             state.phase is AdSkipPhase.Failed -> AdSkipUiStatus.Failed(state.phase.message)
 
-            else -> AdSkipUiStatus.Ready(adCount = state.intervals.size, nextAdStartMs = state.nextAdStartMs)
+            else -> AdSkipUiStatus.Ready(
+                adCount = state.intervals.size,
+                nextAdStartMs = state.nextAdStartMs,
+                scanSource = state.scanSource,
+            )
         }
     }.stateIn(applicationScope, SharingStarted.Eagerly, AdSkipUiStatus.Hidden)
 
@@ -350,6 +354,11 @@ class AdSkipPlaybackController @Inject constructor(
                 }
 
                 if (localFile == null || fastResult.shouldSkipLocalTranscription) {
+                    val fastSource = when {
+                        fastResult.hasFullTimedTranscript -> AdSkipScanSource.TRANSCRIPT
+                        localFile == null -> AdSkipScanSource.STREAM
+                        else -> AdSkipScanSource.TRANSCRIPT
+                    }
                     if (localFile != null && fastResult.shouldSkipLocalTranscription) {
                         Timber.i(
                             "AdSkipPlaybackController: using transcript-first results for %s (generated=%s, intervals=%d); skipping full local ASR",
@@ -357,6 +366,13 @@ class AdSkipPlaybackController @Inject constructor(
                             fastResult.transcriptIsGenerated,
                             fastIntervals.size,
                         )
+                    }
+                    adSkipState.update { current ->
+                        if (current != null && current.generation == generation) {
+                            current.copy(scanSource = fastSource)
+                        } else {
+                            current
+                        }
                     }
                     publishAdIntervals(generation, fastIntervals, finished = true)
                     startFingerprintObserver(
@@ -372,6 +388,10 @@ class AdSkipPlaybackController @Inject constructor(
                     publishAdIntervals(generation, fastIntervals, finished = false)
                 }
 
+                val activeAsrSource = when (adSkipPreferences.getAsrModelPreset()) {
+                    AsrModelPreset.PARAKEET_CTC_110M -> AdSkipScanSource.PARAKEET
+                    AsrModelPreset.ZIPFORMER_SMALL -> AdSkipScanSource.ZIPFORMER
+                }
                 val asrIntervals = adSkipAnalysis.intervals(
                     file = localFile,
                     onProgress = { percent ->
@@ -394,7 +414,7 @@ class AdSkipPlaybackController @Inject constructor(
                 if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
                     adSkipState.update { current ->
                         if (current != null && current.generation == generation) {
-                            current.copy(ranFullLocalAsr = true)
+                            current.copy(ranFullLocalAsr = true, scanSource = activeAsrSource)
                         } else {
                             current
                         }
@@ -824,6 +844,7 @@ private data class AdSkipState(
     val referenceTranscriptIntervals: List<AdSkipInterval> = emptyList(),
     val showNotesIntervals: List<AdSkipInterval> = emptyList(),
     val ranFullLocalAsr: Boolean = false,
+    val scanSource: AdSkipScanSource = AdSkipScanSource.NONE,
     val suggestion: AdSkipInterval? = null,
     val nextAdStartMs: Long? = null,
     val suppressedRanges: List<LongRange> = emptyList(),

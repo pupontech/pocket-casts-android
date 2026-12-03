@@ -23,6 +23,15 @@ data class AdSkipInterval(
     }
 }
 
+/** Indicates which analysis backend produced the current [AdSkipUiStatus.Ready] result. */
+enum class AdSkipScanSource {
+    NONE,
+    TRANSCRIPT,
+    PARAKEET,
+    ZIPFORMER,
+    STREAM,
+}
+
 /** Live player-facing status for on-device ad skipping on the active episode. */
 sealed interface AdSkipUiStatus {
     data object Hidden : AdSkipUiStatus
@@ -41,7 +50,11 @@ sealed interface AdSkipUiStatus {
         val chapterIndex: Int,
     ) : AdSkipUiStatus
     data class SkippingSponsorChapters(val count: Int) : AdSkipUiStatus
-    data class Ready(val adCount: Int, val nextAdStartMs: Long?) : AdSkipUiStatus
+    data class Ready(
+        val adCount: Int,
+        val nextAdStartMs: Long?,
+        val scanSource: AdSkipScanSource = AdSkipScanSource.NONE,
+    ) : AdSkipUiStatus
     data class Failed(val message: String) : AdSkipUiStatus
 }
 
