@@ -36,6 +36,26 @@ class AdSkipPreferencesTest {
     }
 
     @Test
+    fun `asr model preset defaults to zipformer small persists parakeet and bumps changes`() {
+        assertEquals(AsrModelPreset.ZIPFORMER_SMALL, preferences.getAsrModelPreset())
+        val initialVersion = preferences.changes.value
+
+        preferences.setAsrModelPreset(AsrModelPreset.PARAKEET_CTC_110M)
+
+        assertEquals(AsrModelPreset.PARAKEET_CTC_110M, preferences.getAsrModelPreset())
+        assertEquals(AsrModelPreset.PARAKEET_CTC_110M, AdSkipPreferences(backing).getAsrModelPreset())
+        assertEquals(initialVersion + 1L, preferences.changes.value)
+
+        // Setting the same preset is a no-op and does not bump changes.
+        preferences.setAsrModelPreset(AsrModelPreset.PARAKEET_CTC_110M)
+        assertEquals(initialVersion + 1L, preferences.changes.value)
+
+        // Unknown stored value falls back safely.
+        backing.edit().putString("asr_model_preset", "UNKNOWN").apply()
+        assertEquals(AsrModelPreset.ZIPFORMER_SMALL, preferences.getAsrModelPreset())
+    }
+
+    @Test
     fun `changes flow increments for every mutation`() {
         assertEquals(0L, preferences.changes.value)
 

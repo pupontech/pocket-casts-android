@@ -9,6 +9,7 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSpeechSegment
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
@@ -224,15 +225,23 @@ object DownloadedAudioTranscriber {
         if (existing != null && releaseCoordinator.activeRefCount() <= 1) {
             runCatching { existing.recognizer.release() }
         }
-        val encoder = File(modelDir, EnglishAdSpeechModel.ENCODER_FILE).absolutePath
-        val decoder = File(modelDir, EnglishAdSpeechModel.DECODER_FILE).absolutePath
-        val joiner = File(modelDir, EnglishAdSpeechModel.JOINER_FILE).absolutePath
         val tokens = File(modelDir, EnglishAdSpeechModel.TOKENS_FILE).absolutePath
         val vadPath = File(modelDir, EnglishAdSpeechModel.SILERO_VAD_FILE).absolutePath
+        val nemoCtcModel = File(modelDir, EnglishAdSpeechModel.NEMO_CTC_MODEL_FILE)
 
-        val config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = TARGET_SAMPLE_RATE, featureDim = 80),
-            modelConfig = OfflineModelConfig(
+        val modelConfig = if (nemoCtcModel.isFile) {
+            OfflineModelConfig(
+                nemo = OfflineNemoEncDecCtcModelConfig(model = nemoCtcModel.absolutePath),
+                tokens = tokens,
+                numThreads = ONNX_INTRA_OP_THREADS,
+                provider = "cpu",
+                debug = false,
+            )
+        } else {
+            val encoder = File(modelDir, EnglishAdSpeechModel.ENCODER_FILE).absolutePath
+            val decoder = File(modelDir, EnglishAdSpeechModel.DECODER_FILE).absolutePath
+            val joiner = File(modelDir, EnglishAdSpeechModel.JOINER_FILE).absolutePath
+            OfflineModelConfig(
                 transducer = OfflineTransducerModelConfig(
                     encoder = encoder,
                     decoder = decoder,
@@ -242,7 +251,12 @@ object DownloadedAudioTranscriber {
                 numThreads = ONNX_INTRA_OP_THREADS,
                 provider = "cpu",
                 debug = false,
-            ),
+            )
+        }
+
+        val config = OfflineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = TARGET_SAMPLE_RATE, featureDim = 80),
+            modelConfig = modelConfig,
             decodingMethod = "greedy_search",
         )
         val recognizer = OfflineRecognizer(assetManager = null, config = config)
@@ -378,6 +392,7 @@ object DownloadedAudioTranscriber {
         playheadHint: PlayheadHint? = null,
         checkpointStore: AsrChunkCheckpointStore? = null,
         checkpointFingerprint: String? = null,
+        checkpointModelVersion: String = EnglishAdSpeechModel.MODEL_VERSION_ID,
         onTranscriptReady: ((TranscriptionResult) -> Unit)? = null,
         onProgress: (Int) -> Unit = {},
         onPartialSegments: (segments: List<AdSpeechSegment>, silenceRangesMs: List<LongRange>) -> Unit = { _, _ -> },
@@ -407,6 +422,7 @@ object DownloadedAudioTranscriber {
                 background = background,
                 checkpointStore = checkpointStore,
                 checkpointFingerprint = checkpointFingerprint,
+                checkpointModelVersion = checkpointModelVersion,
                 onTranscriptReady = onTranscriptReady,
                 onProgress = onProgress,
                 onPartialSegments = onPartialSegments,
@@ -442,6 +458,7 @@ object DownloadedAudioTranscriber {
         background: Boolean,
         checkpointStore: AsrChunkCheckpointStore?,
         checkpointFingerprint: String?,
+        checkpointModelVersion: String,
         onTranscriptReady: ((TranscriptionResult) -> Unit)?,
         onProgress: (Int) -> Unit,
         onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
@@ -454,7 +471,7 @@ object DownloadedAudioTranscriber {
             checkpointStore.openSession(
                 AsrChunkCheckpointStore.SessionKey(
                     fingerprint = checkpointFingerprint,
-                    modelVersion = EnglishAdSpeechModel.MODEL_VERSION_ID,
+                    modelVersion = checkpointModelVersion,
                     durationUs = durationUs,
                 ),
             )

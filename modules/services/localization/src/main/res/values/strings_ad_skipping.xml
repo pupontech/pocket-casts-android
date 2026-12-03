@@ -25,10 +25,13 @@
     <string name="settings_local_ad_auto_skip_title">Auto-skip detected ads</string>
     <string name="settings_local_ad_auto_skip_summary">Jump past detected sponsor reads automatically with an Undo button. Turn off to only show a manual skip button.</string>
     <string name="settings_local_ad_skip_model_title">Speech recognition model</string>
+    <string name="settings_local_ad_skip_model_preset_title">Speech model preset</string>
     <string name="settings_local_ad_skip_model_not_downloaded">Not downloaded (31 MB Zipformer + VAD). Tap to download.</string>
+    <string name="settings_local_ad_skip_model_not_downloaded_sized">Not downloaded (%1$s). Tap to download.</string>
     <string name="settings_local_ad_skip_model_downloading">Downloading speech model… %1$d%%</string>
     <string name="settings_local_ad_skip_model_extracting">Preparing speech model…</string>
     <string name="settings_local_ad_skip_model_installed">Downloaded and ready (31 MB Zipformer + VAD)</string>
+    <string name="settings_local_ad_skip_model_installed_sized">Downloaded and ready (%1$s)</string>
     <string name="settings_local_ad_skip_model_failed">Download failed: %1$s. Tap to retry.</string>
     <string name="settings_ad_skip_llm_title">AI transcript classifier</string>
     <string name="settings_ad_skip_llm_summary">Send timestamped text transcripts (never audio) to your own AI API key for higher accuracy.</string>

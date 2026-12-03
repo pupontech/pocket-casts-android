@@ -695,9 +695,10 @@ class AdSkipPlaybackController @Inject constructor(
     }
 
     private fun currentLlmSignature(): String {
+        val asrVersion = adSkipPreferences.getAsrModelPreset().versionId
         val llm = adSkipPreferences.getLlmConfig()
-        if (!llm.isConfigured) return "local"
-        return "${llm.provider.name}:${llm.resolvedBaseUrl}:${llm.resolvedModel}"
+        if (!llm.isConfigured) return "$asrVersion|local"
+        return "$asrVersion|${llm.provider.name}:${llm.resolvedBaseUrl}:${llm.resolvedModel}"
     }
 
     private fun scheduleUndoExpiry(expiresAtMs: Long) {

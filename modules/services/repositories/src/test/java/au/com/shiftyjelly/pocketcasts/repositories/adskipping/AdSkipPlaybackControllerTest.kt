@@ -61,6 +61,7 @@ class AdSkipPlaybackControllerTest {
         val prefs = mock<AdSkipPreferences>()
         whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("podcast")).thenReturn(PodcastAdSkipMode.SUGGEST)
         val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
         controller.bind(host)
@@ -124,6 +125,7 @@ class AdSkipPlaybackControllerTest {
         val prefs = mock<AdSkipPreferences>()
         whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("pod-seek")).thenReturn(PodcastAdSkipMode.AUTO)
 
         val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
@@ -181,6 +183,7 @@ class AdSkipPlaybackControllerTest {
         val prefs = mock<AdSkipPreferences>()
         whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("pod-fp")).thenReturn(PodcastAdSkipMode.AUTO)
 
         val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
@@ -229,6 +232,7 @@ class AdSkipPlaybackControllerTest {
         val prefs = mock<AdSkipPreferences>()
         whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("pod-idle")).thenReturn(PodcastAdSkipMode.AUTO)
 
         var releaseCalls = 0

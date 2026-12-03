@@ -482,6 +482,7 @@ class AdSkipAnalysis @Inject constructor(
                     playheadHint = playheadHint,
                     checkpointStore = checkpointStore,
                     checkpointFingerprint = fingerprint,
+                    checkpointModelVersion = activeModelVersionId(),
                     onTranscriptReady = persistTranscript,
                     onProgress = { reportProgress(it) },
                     onPartialSegments = partialHandler,
@@ -525,7 +526,9 @@ class AdSkipAnalysis @Inject constructor(
         return detected
     }
 
-    private fun audioCacheKey(fingerprint: String, config: LlmConfig): String = "audio-v3-${EnglishAdSpeechModel.MODEL_VERSION_ID}-$fingerprint-${classifierIdentity(config).encodeUtf8().sha256().hex()}"
+    private fun activeModelVersionId(): String = adSkipPreferences.getAsrModelPreset().versionId
+
+    private fun audioCacheKey(fingerprint: String, config: LlmConfig): String = "audio-v3-${activeModelVersionId()}-$fingerprint-${classifierIdentity(config).encodeUtf8().sha256().hex()}"
 
     private suspend fun attachTo(
         scan: ActiveScan,
@@ -550,7 +553,7 @@ class AdSkipAnalysis @Inject constructor(
 
     private fun cacheFileFor(fingerprint: String): File = File(cacheDirectory(), fingerprint)
 
-    private fun asrCacheFileFor(fingerprint: String): File = File(asrCacheDirectory(), "asr-${EnglishAdSpeechModel.MODEL_VERSION_ID}-$fingerprint.gz")
+    private fun asrCacheFileFor(fingerprint: String): File = File(asrCacheDirectory(), "asr-${activeModelVersionId()}-$fingerprint.gz")
 
     private fun touchCacheEntry(entry: File) {
         runCatching { entry.setLastModified(System.currentTimeMillis()) }
