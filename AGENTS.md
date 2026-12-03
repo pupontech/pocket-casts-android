@@ -235,3 +235,15 @@ The Room database has 122 migration versions. When modifying entities:
 ### Analytics
 
 Use `AnalyticsTracker` service for event tracking. Analytics are integrated with Automattic Tracks.
+
+---
+
+## Fork Architecture & Upstreamability Rules (`personal/daily-driver` only)
+
+This repository is a personal fork maintained alongside upstream `Automattic/pocket-casts-android`. **Every change must stay cleanly splittable for easy rebasing on new Pocket Casts releases and direct upstream PRs.** Read [docs/fork-architecture-rules.md](docs/fork-architecture-rules.md) and [docs/fork-maintenance.md](docs/fork-maintenance.md) before modifying code:
+
+- **Branch ownership:** Never commit feature work only on `personal/daily-driver`. Commit E-Ink changes to `feature/e-ink-theme` (zero extra deps, zero ad-skipping/fork-CI files, must compile on `:app`, `:automotive`, `:wear`, `:tv`), commit ad-skipping changes to `feature/local-ad-skipping`, then merge into `personal/daily-driver`.
+- **Zero-line upstream resources:** Never add fork entries to `strings.xml`, `themes.xml`, or `Colors.kt`; use `strings_eink.xml`, `strings_ad_skipping.xml`, `themes_eink.xml`, and `ColorsEInk.kt`.
+- **Thin hooks only in upstream files:** Keep new logic/composables/Gradle config in fork-owned files (`AdSkipPlaybackController.kt`, `AdSkippingSettingsSection.kt`, `AdSkipStatusBanner.kt`, `fork-build.gradle`, `proguard-rules-fork.pro`), leaving only minimal delegation calls in upstream files (`PlaybackManager.kt`, `PlaybackSettingsFragment.kt`, `PlayerControls.kt`, `build.gradle.kts`).
+- **Auto-regenerable `ThemeColor.kt`:** Keep `scripts/themes/apply_eink_theme_colors.py` idempotent for one-command upstream conflict recovery.
+- **No public APKs on the public fork:** Keep `pupontech/pocket-casts-android` source-only; publish personal APKs only to private `pupontech/pocket-casts-releases`.
