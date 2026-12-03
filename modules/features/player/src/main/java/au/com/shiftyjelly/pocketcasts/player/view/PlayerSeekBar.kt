@@ -11,6 +11,7 @@ import android.view.LayoutInflater
 import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.widget.AppCompatSeekBar
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
@@ -38,6 +39,33 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     private var adIntervals: List<AdSkipInterval> = emptyList()
     private var sponsorChapterRanges: List<LongRange> = emptyList()
     private var lastPassedMarkerCount: Int = -1
+    private var hasBoundTint = false
+    private var appliedTintColor: Int? = null
+    private var appliedTintTheme: Theme.ThemeType? = null
+    private var hasBoundDuration = false
+    private var hasBoundAdjustDuration = false
+    private var hasBoundPlaybackSpeed = false
+    private var hasBoundChapters = false
+    private var hasBoundCurrentTime = false
+    private var isBatchUpdating = false
+    private var pendingTextUpdate = false
+    private var pendingInvalidate = false
+
+    @VisibleForTesting
+    internal var chapterRebuildCount: Int = 0
+        private set
+
+    @VisibleForTesting
+    internal var tintApplyCount: Int = 0
+        private set
+
+    @VisibleForTesting
+    internal var textUpdateCount: Int = 0
+        private set
+
+    @VisibleForTesting
+    internal var markerInvalidateCount: Int = 0
+        private set
     private val adMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0xF2FFB300.toInt()
@@ -54,14 +82,18 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
 
     var bufferedUpToInSecs: Int = 0
         set(value) {
-            field = value
-            seekBar.secondaryProgress = value
+            if (field != value) {
+                field = value
+                seekBar.secondaryProgress = value
+            }
         }
 
     var isBuffering: Boolean = false
         set(value) {
-            field = value
-            bufferingSeekbar.isVisible = value
+            if (field != value) {
+                field = value
+                bufferingSeekbar.isVisible = value
+            }
         }
 
     var changeListener: OnUserSeekListener? = null
@@ -70,52 +102,120 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         setupSeekBar()
     }
 
+    fun bind(
+        playbackPosition: Duration,
+        playbackDuration: Duration,
+        adjustPlaybackDuration: Boolean,
+        playbackSpeed: Double,
+        chapters: Chapters,
+        adIntervals: List<AdSkipInterval>,
+        isBuffering: Boolean,
+        bufferedUpToInSecs: Int,
+        tintColor: Int?,
+        theme: Theme.ThemeType,
+    ) {
+        isBatchUpdating = true
+        pendingTextUpdate = false
+        pendingInvalidate = false
+        try {
+            setTintColor(tintColor, theme)
+            setDuration(playbackDuration)
+            setAdjustDuration(adjustPlaybackDuration)
+            setPlaybackSpeed(playbackSpeed)
+            setChapters(chapters)
+            setAdIntervals(adIntervals)
+            this.isBuffering = isBuffering
+            this.bufferedUpToInSecs = bufferedUpToInSecs
+            setCurrentTime(playbackPosition)
+        } finally {
+            isBatchUpdating = false
+        }
+        if (pendingTextUpdate) {
+            pendingTextUpdate = false
+            updateTextViews()
+        }
+        if (pendingInvalidate) {
+            pendingInvalidate = false
+            invalidate()
+        }
+    }
+
     fun setAdjustDuration(adjust: Boolean) {
+        if (hasBoundAdjustDuration && this.adjustDuration == adjust) {
+            return
+        }
+        hasBoundAdjustDuration = true
         this.adjustDuration = adjust
-        updateTextViews()
+        requestTextUpdate()
     }
 
     fun setCurrentTime(currentTime: Duration) {
         if (seeking) {
             return
         }
-        this.currentTime = currentTime
-        seekBar.progress = currentTime.inWholeSeconds.toInt()
-        updateTextViews()
-        if (adIntervals.isNotEmpty() || sponsorChapterRanges.isNotEmpty()) {
-            val passedCount = countPassedMarkers(currentTime.inWholeMilliseconds)
-            if (passedCount != lastPassedMarkerCount) {
-                lastPassedMarkerCount = passedCount
-                invalidate()
-            }
+        val timeChanged = !hasBoundCurrentTime || this.currentTime != currentTime
+        if (!timeChanged && lastPassedMarkerCount >= 0) {
+            return
         }
+        hasBoundCurrentTime = true
+        this.currentTime = currentTime
+        if (timeChanged) {
+            val progressSecs = currentTime.inWholeSeconds.toInt()
+            if (seekBar.progress != progressSecs) {
+                seekBar.progress = progressSecs
+            }
+            requestTextUpdate()
+        }
+        updatePassedMarkers(currentTime)
     }
 
     fun setChapters(chapters: Chapters) {
         if (seeking) {
             return
         }
+        if (hasBoundChapters && this.chapters == chapters) {
+            return
+        }
+        hasBoundChapters = true
         this.chapters = chapters
         this.sponsorChapterRanges = chapters
             .filter { !it.selected && SponsorChapterDetector.isSponsorChapter(it.title) }
             .map { it.startTime.inWholeMilliseconds..it.endTime.inWholeMilliseconds }
+        chapterRebuildCount++
         this.lastPassedMarkerCount = -1
-        updateTextViews()
-        invalidate()
+        requestTextUpdate()
+        requestInvalidate()
     }
 
     fun setDuration(duration: Duration) {
+        if (hasBoundDuration && this.duration == duration) {
+            return
+        }
+        hasBoundDuration = true
         this.duration = duration
         seekBar.max = duration.inWholeSeconds.toInt()
-        updateTextViews()
-        invalidate()
+        requestTextUpdate()
+        requestInvalidate()
     }
 
     fun setAdIntervals(intervals: List<AdSkipInterval>) {
         if (this.adIntervals != intervals) {
             this.adIntervals = intervals
             this.lastPassedMarkerCount = -1
-            invalidate()
+            requestInvalidate()
+        }
+    }
+
+    private fun updatePassedMarkers(time: Duration) {
+        if (adIntervals.isEmpty() && sponsorChapterRanges.isEmpty()) {
+            lastPassedMarkerCount = 0
+            return
+        }
+        val passedCount = countPassedMarkers(time.inWholeMilliseconds)
+        if (passedCount != lastPassedMarkerCount) {
+            lastPassedMarkerCount = passedCount
+            markerInvalidateCount++
+            requestInvalidate()
         }
     }
 
@@ -131,11 +231,22 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     fun setPlaybackSpeed(playbackSpeed: Double) {
+        if (hasBoundPlaybackSpeed && this.playbackSpeed == playbackSpeed) {
+            return
+        }
+        hasBoundPlaybackSpeed = true
         this.playbackSpeed = playbackSpeed
-        updateTextViews()
+        requestTextUpdate()
     }
 
     fun setTintColor(color: Int?, theme: Theme.ThemeType) {
+        if (hasBoundTint && appliedTintColor == color && appliedTintTheme == theme) {
+            return
+        }
+        hasBoundTint = true
+        appliedTintColor = color
+        appliedTintTheme = theme
+        tintApplyCount++
         val themeColor = ThemeColor.playerHighlight01(theme, color ?: Color.WHITE)
         seekBar.thumbTintList = ColorStateList.valueOf(ThemeColor.playerContrast01(theme))
         seekBar.progressTintList = ColorStateList.valueOf(ThemeColor.playerContrast01(theme))
@@ -148,6 +259,22 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
 
         elapsedTimeText.setTextColor(ThemeColor.playerContrast02(theme))
         remainingTimeText.setTextColor(ThemeColor.playerContrast02(theme))
+    }
+
+    private fun requestTextUpdate() {
+        if (isBatchUpdating) {
+            pendingTextUpdate = true
+        } else {
+            updateTextViews()
+        }
+    }
+
+    private fun requestInvalidate() {
+        if (isBatchUpdating) {
+            pendingInvalidate = true
+        } else {
+            invalidate()
+        }
     }
 
     private fun setupSeekBar() {
@@ -170,6 +297,7 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
 
                 currentTime = progressSecs.seconds
                 updateTextViews()
+                updatePassedMarkers(currentTime)
 
                 changeListener?.onSeekPositionChanging(currentTime)
             }
@@ -177,6 +305,7 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun updateTextViews() {
+        textUpdateCount++
         if (duration <= Duration.ZERO) {
             elapsedTimeText.text = ""
             elapsedTimeText.contentDescription = ""
@@ -184,7 +313,7 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
             remainingTimeText.contentDescription = ""
         } else {
             val elapsedTime = currentTime.toHhMmSs()
-            elapsedTimeText.text = currentTime.toHhMmSs()
+            elapsedTimeText.text = elapsedTime
             elapsedTimeText.contentDescription = resources.getString(LR.string.player_played_up_to, elapsedTime)
             val timeLeft = remainingDuration()
             val remainingTime = buildString {

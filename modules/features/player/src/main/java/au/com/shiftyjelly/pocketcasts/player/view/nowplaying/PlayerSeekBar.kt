@@ -44,17 +44,18 @@ internal fun PlayerSeekBar(
             }
         },
         update = { seekBar ->
-            seekBar.apply {
-                setTintColor(playerColors.highlight01.toArgb(), theme)
-                setDuration(playbackDuration)
-                setAdjustDuration(adjustPlaybackDuration)
-                setPlaybackSpeed(playbackSpeed)
-                setChapters(chapters)
-                setAdIntervals(adIntervals)
-                this.isBuffering = isBuffering
-                bufferedUpToInSecs = bufferedUpTo.inWholeSeconds.toInt()
-                setCurrentTime(playbackPosition)
-            }
+            seekBar.bind(
+                playbackPosition = playbackPosition,
+                playbackDuration = playbackDuration,
+                adjustPlaybackDuration = adjustPlaybackDuration,
+                playbackSpeed = playbackSpeed,
+                chapters = chapters,
+                adIntervals = adIntervals,
+                isBuffering = isBuffering,
+                bufferedUpToInSecs = bufferedUpTo.inWholeSeconds.toInt(),
+                tintColor = playerColors.highlight01.toArgb(),
+                theme = theme,
+            )
         },
         modifier = modifier.fillMaxWidth(),
     )
