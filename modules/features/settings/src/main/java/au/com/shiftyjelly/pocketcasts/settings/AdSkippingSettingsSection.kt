@@ -66,7 +66,7 @@ internal fun AdSkippingSettingsSection(
                         playbackManager.refreshAdSkipAnalysis()
                     }
                 } else {
-                    DownloadedAudioTranscriber.releaseCachedModel()
+                    DownloadedAudioTranscriber.releaseCachedModelAsync()
                     playbackManager.refreshAdSkipAnalysis()
                 }
             },
@@ -92,7 +92,6 @@ internal fun AdSkippingSettingsSection(
                 saved = llmConfig.enabled,
                 onSave = { enabled ->
                     adSkipPreferences.setLlmConfig(llmConfig.copy(enabled = enabled))
-                    playbackManager.refreshAdSkipAnalysis()
                 },
             )
             if (llmConfig.enabled) {
@@ -102,7 +101,6 @@ internal fun AdSkippingSettingsSection(
                     onSelectEndpoint = adSkipPreferences::selectCustomEndpoint,
                     onSave = { config ->
                         adSkipPreferences.setLlmConfig(config)
-                        playbackManager.refreshAdSkipAnalysis()
                     },
                 )
             }

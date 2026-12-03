@@ -1,6 +1,8 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -10,18 +12,21 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import au.com.shiftyjelly.pocketcasts.repositories.podcast.ChapterManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
+import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import timber.log.Timber
 
-/** Post-download Vosk ad scan. Best-effort: any non-fatal condition returns [Result.success] without retry. */
+/**
+ * Post-download ad scan worker. Runs transcript/show-notes pre-pass first (even before the speech
+ * model is installed), then performs single-worker low-priority on-device ASR when needed,
+ * yielding cleanly under power-saver or thermal pressure.
+ */
 @HiltWorker
 class AdSkipScanWorker @AssistedInject constructor(
     @Assisted context: Context,
@@ -29,7 +34,7 @@ class AdSkipScanWorker @AssistedInject constructor(
     private val adSkipAnalysis: AdSkipAnalysis,
     private val model: EnglishAdSpeechModel,
     private val episodeManager: EpisodeManager,
-    private val chapterManager: ChapterManager,
+    private val podcastManager: PodcastManager,
     private val adSkipPreferences: AdSkipPreferences,
 ) : CoroutineWorker(context, params) {
 
@@ -39,36 +44,55 @@ class AdSkipScanWorker @AssistedInject constructor(
         val filePath = inputData.getString(FILE_PATH_KEY) ?: return Result.success()
         if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) return Result.success()
         if (!podcastUuid.isNullOrBlank() && adSkipPreferences.getPodcastMode(podcastUuid) == PodcastAdSkipMode.OFF) {
-            Timber.i("AdSkipScanWorker: skipping Vosk scan for %s (podcast override OFF)", episodeUuid)
+            Timber.i("AdSkipScanWorker: skipping scan for %s (podcast override OFF)", episodeUuid)
             return Result.success()
         }
-        if (model.state.value !is EnglishAdSpeechModel.State.Installed) return Result.success()
 
         val file = File(filePath)
         if (!file.isFile || !file.canRead()) return Result.success()
 
         return try {
-            val chapters = chapterManager.observerChaptersForEpisode(episodeUuid).first()
-            if (SponsorChapterDetector.deselectSponsorChapters(chapters).second > 0) {
-                Timber.i("AdSkipScanWorker: skipping Vosk scan for %s (sponsor chapters present)", episodeUuid)
-                Result.success()
-            } else {
-                val fastResult = adSkipAnalysis.fastAnalysis(
-                    podcastUuid = podcastUuid,
-                    episodeUuid = episodeUuid,
-                    episodeDurationMs = episodeManager.findEpisodeByUuid(episodeUuid)?.durationMs?.toLong() ?: 0L,
-                )
-                if (fastResult.shouldSkipLocalTranscription) {
-                    Timber.i(
-                        "AdSkipScanWorker: skipping Vosk scan for %s (full transcript available, intervals=%d)",
-                        episodeUuid,
-                        fastResult.intervals.size,
-                    )
-                } else {
-                    adSkipAnalysis.backgroundScan(file)
-                }
-                Result.success()
+            val episode = episodeManager.findEpisodeByUuid(episodeUuid)
+            val podcastTitle = podcastUuid?.takeIf { it.isNotBlank() }?.let {
+                runCatching { podcastManager.findPodcastByUuid(it)?.title }.getOrNull()
             }
+            val episodeContext = EpisodeAdContext(
+                podcastTitle = podcastTitle,
+                episodeTitle = episode?.title,
+            )
+
+            // Always run fast transcript/show-notes analysis first, even if speech model isn't ready.
+            val fastResult = adSkipAnalysis.fastAnalysis(
+                podcastUuid = podcastUuid,
+                episodeUuid = episodeUuid,
+                episodeDurationMs = episode?.durationMs?.toLong() ?: 0L,
+                episodeContext = episodeContext,
+            )
+            if (fastResult.shouldSkipLocalTranscription) {
+                Timber.i(
+                    "AdSkipScanWorker: skipping local ASR for %s (full transcript available, intervals=%d)",
+                    episodeUuid,
+                    fastResult.intervals.size,
+                )
+                return Result.success()
+            }
+
+            // Retry later if the speech model is mid-download/extract instead of dropping this episode.
+            val currentModelState = model.state.value
+            if (currentModelState is EnglishAdSpeechModel.State.Downloading ||
+                currentModelState is EnglishAdSpeechModel.State.Extracting
+            ) {
+                return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
+            }
+            if (!model.isInstalled()) return Result.success()
+
+            if (isUnderPowerOrThermalPressure()) {
+                Timber.i("AdSkipScanWorker: deferring scan for %s due to power-saver/thermal pressure", episodeUuid)
+                return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
+            }
+
+            adSkipAnalysis.backgroundScan(file, episodeContext = episodeContext)
+            Result.success()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -77,8 +101,18 @@ class AdSkipScanWorker @AssistedInject constructor(
         }
     }
 
+    private fun isUnderPowerOrThermalPressure(): Boolean {
+        val powerManager = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        if (powerManager.isPowerSaveMode) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) return true
+        }
+        return false
+    }
+
     companion object {
         const val WORKER_TAG = "ad-skip-scan"
+        private const val MAX_RETRY_ATTEMPTS = 3
         private const val EPISODE_UUID_KEY = "episode_uuid"
         private const val PODCAST_UUID_KEY = "podcast_uuid"
         private const val FILE_PATH_KEY = "file_path"
@@ -103,7 +137,7 @@ class AdSkipScanWorker @AssistedInject constructor(
                 .build()
             return WorkManager.getInstance(context).enqueueUniqueWork(
                 "ad-skip-scan-$episodeUuid",
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.REPLACE,
                 request,
             )
         }

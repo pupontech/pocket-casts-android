@@ -1,7 +1,15 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,11 +36,12 @@ internal fun transcriptCacheKey(episodeUuid: String, segments: List<AdSpeechSegm
             writeString(segment.text)
         }
     }
-    return "transcript-v1-${digest.hash.hex()}"
+    return "transcript-v2-${digest.hash.hex()}"
 }
 
 internal class TranscriptClassificationCache(private val directory: File, private val maxEntries: Int) {
     private val active = ConcurrentHashMap<String, CompletableDeferred<List<AdSkipInterval>?>>()
+    private val writeCount = AtomicInteger(0)
 
     suspend fun getOrClassify(key: String, classify: suspend () -> List<AdSkipInterval>?): List<AdSkipInterval>? {
         val entry = File(directory, key)
@@ -50,9 +59,13 @@ internal class TranscriptClassificationCache(private val directory: File, privat
                 }
             }
             try {
-                val intervals = AdSkipCache.read(entry)?.also { entry.setLastModified(System.currentTimeMillis()) } ?: classify()?.also {
+                val intervals = AdSkipCache.read(entry)?.also {
+                    runCatching { entry.setLastModified(System.currentTimeMillis()) }
+                } ?: classify()?.also {
                     AdSkipCache.write(entry, it)
-                    AdSkipCache.prune(directory, maxEntries)
+                    if (writeCount.incrementAndGet() % PRUNE_INTERVAL == 0) {
+                        AdSkipCache.prune(directory, maxEntries)
+                    }
                 }
                 result.complete(intervals)
                 return intervals
@@ -62,6 +75,77 @@ internal class TranscriptClassificationCache(private val directory: File, privat
             } finally {
                 active.remove(key, result)
             }
+        }
+    }
+
+    private companion object {
+        const val PRUNE_INTERVAL = 16
+    }
+}
+
+/**
+ * Compact gzipped LRU cache of raw on-device ASR [DownloadedAudioTranscriber.TranscriptionResult]s
+ * (~50-100 KB per hour of speech). Kept separate from interval classification so toggling/changing
+ * LLM providers or recovering from an offline LLM failure re-classifies in ~1 s without re-running ASR.
+ */
+internal object AsrTranscriptCache {
+    private const val MAGIC = 0x50434153 // "PCAS"
+    private const val FORMAT_VERSION = 1
+
+    fun read(entry: File): DownloadedAudioTranscriber.TranscriptionResult? {
+        if (!entry.isFile || entry.length() < 12) return null
+        return try {
+            DataInputStream(GZIPInputStream(BufferedInputStream(entry.inputStream()))).use { input ->
+                if (input.readInt() != MAGIC || input.readInt() != FORMAT_VERSION) return@use null
+                val segmentCount = input.readInt()
+                if (segmentCount < 0 || segmentCount > 250_000) return@use null
+                val segments = List(segmentCount) {
+                    AdSpeechSegment(
+                        startMs = input.readLong(),
+                        endMs = input.readLong(),
+                        text = input.readUTF(),
+                    )
+                }
+                val silenceCount = input.readInt()
+                if (silenceCount < 0 || silenceCount > 100_000) return@use null
+                val silences = List(silenceCount) {
+                    val start = input.readLong()
+                    val end = input.readLong()
+                    start..end
+                }
+                DownloadedAudioTranscriber.TranscriptionResult(segments, silences)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun write(entry: File, transcript: DownloadedAudioTranscriber.TranscriptionResult) {
+        val directory = requireNotNull(entry.parentFile)
+        directory.mkdirs()
+        val staging = File.createTempFile("asr", ".tmp", directory)
+        try {
+            DataOutputStream(GZIPOutputStream(BufferedOutputStream(staging.outputStream()))).use { output ->
+                output.writeInt(MAGIC)
+                output.writeInt(FORMAT_VERSION)
+                output.writeInt(transcript.segments.size)
+                for (segment in transcript.segments) {
+                    output.writeLong(segment.startMs)
+                    output.writeLong(segment.endMs)
+                    output.writeUTF(segment.text.take(1024))
+                }
+                output.writeInt(transcript.silenceRangesMs.size)
+                for (range in transcript.silenceRangesMs) {
+                    output.writeLong(range.first)
+                    output.writeLong(range.last)
+                }
+            }
+            if (!staging.renameTo(entry)) {
+                entry.delete()
+                staging.renameTo(entry)
+            }
+        } finally {
+            staging.delete()
         }
     }
 }

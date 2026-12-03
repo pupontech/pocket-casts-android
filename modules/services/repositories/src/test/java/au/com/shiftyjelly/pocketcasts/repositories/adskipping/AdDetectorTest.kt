@@ -97,10 +97,80 @@ class AdDetectorTest {
     fun `does not join transcript fragments across a long discontinuity`() {
         val segments = listOf(
             AdSpeechSegment(1_000, 2_000, "Sponsored by Acme."),
-            AdSpeechSegment(12_000, 13_000, "Use the code ACME."),
+            AdSpeechSegment(30_000, 31_000, "Use the code ACME."),
         )
 
         assertEquals(emptyList<AdSkipInterval>(), AdDetector.detect(segments))
+    }
+
+    @Test
+    fun `bridges sponsor intro and cta across a ten second ad music jingle`() {
+        val segments = listOf(
+            AdSpeechSegment(10_000, 13_000, "We'll be right back after a quick word from our sponsors."),
+            AdSpeechSegment(23_500, 27_000, "Visit acme dot com slash podcast and use promo code save."),
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(10_000, 27_000, hasReturnCue = false)),
+            AdDetector.detect(segments),
+        )
+    }
+
+    @Test
+    fun `does not drop valid ad when a return cue appears minutes later in the episode`() {
+        val segments = listOf(
+            AdSpeechSegment(10_000, 12_000, "This episode is sponsored by Acme."),
+            AdSpeechSegment(12_500, 16_000, "Use promo code SAVE for twenty percent off."),
+            AdSpeechSegment(30_000, 32_000, "Main interview continues here."),
+            AdSpeechSegment(260_000, 262_000, "Welcome back everyone."),
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(10_000, 16_000, hasReturnCue = false)),
+            AdDetector.detect(segments),
+        )
+    }
+
+    @Test
+    fun `does not snap silence past a word-level return cue`() {
+        val words = listOf(
+            "sponsored" to 1_000L,
+            "by" to 1_300L,
+            "acme" to 1_600L,
+            "use" to 2_000L,
+            "promo" to 2_300L,
+            "code" to 2_600L,
+            "save" to 2_900L,
+            "welcome" to 4_000L,
+            "back" to 4_300L,
+            "everyone" to 4_600L,
+        ).map { (word, start) -> AdSpeechSegment(start, start + 250L, word) }
+        val silenceAfterReturn = listOf(5_500L..6_500L)
+
+        // End must stop at "welcome back" (4_000ms), never snapping past it to 5_500ms.
+        assertEquals(
+            listOf(AdSkipInterval(1_000, 4_000, hasReturnCue = true)),
+            AdDetector.detect(words, silenceAfterReturn),
+        )
+    }
+
+    @Test
+    fun `snaps coarse llm intervals to nearby silence boundaries without overlapping`() {
+        val intervals = listOf(
+            AdSkipInterval(10_000, 40_000, hasReturnCue = true),
+            AdSkipInterval(42_000, 70_000, hasReturnCue = true),
+        )
+        val silences = listOf(8_500L..9_400L, 40_800L..41_600L, 68_500L..69_400L)
+
+        val snapped = AdDetector.snapIntervalsToSilence(intervals, silences)
+
+        assertEquals(
+            listOf(
+                AdSkipInterval(9_400, 40_800, hasReturnCue = true),
+                AdSkipInterval(41_600, 68_500, hasReturnCue = true),
+            ),
+            snapped,
+        )
     }
 
     @Test

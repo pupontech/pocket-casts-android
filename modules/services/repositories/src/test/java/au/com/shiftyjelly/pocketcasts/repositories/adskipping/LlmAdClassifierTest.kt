@@ -126,16 +126,62 @@ class LlmAdClassifierTest {
 
     @Test
     fun `chunks utterances with overlap`() {
-        val utterances = (0 until 250).map { NumberedUtterance(it, it * 1000L, it * 1000L + 500, "u$it") }
+        val utterances = (0 until 1_000).map { NumberedUtterance(it, it * 1000L, it * 1000L + 500, "u$it") }
 
         val chunks = chunkUtterances(utterances)
 
         assertEquals(3, chunks.size)
-        assertEquals(120, chunks[0].size)
-        assertEquals(120, chunks[1].size)
-        assertEquals(30, chunks[2].size)
-        assertEquals(110, chunks[1].first().index)
-        assertEquals(220, chunks[2].first().index)
+        assertEquals(LLM_CHUNK_SIZE, chunks[0].size)
+        assertEquals(LLM_CHUNK_SIZE, chunks[1].size)
+        assertEquals(70, chunks[2].size)
+        assertEquals(LLM_CHUNK_SIZE - LLM_CHUNK_OVERLAP, chunks[1].first().index)
+        assertEquals((LLM_CHUNK_SIZE - LLM_CHUNK_OVERLAP) * 2, chunks[2].first().index)
+    }
+
+    @Test
+    fun `groups utterances cleanly at silence pauses`() {
+        val segments = listOf(
+            AdSpeechSegment(0, 1_500, "show content"),
+            AdSpeechSegment(1_600, 2_500, "ends here"),
+            AdSpeechSegment(3_400, 5_000, "this episode is sponsored by acme"),
+        )
+
+        val result = groupUtterances(segments, silenceRangesMs = listOf(2_500L..3_300L))
+
+        assertEquals(2, result.size)
+        assertEquals("show content ends here", result[0].text)
+        assertEquals("this episode is sponsored by acme", result[1].text)
+    }
+
+    @Test
+    fun `request body disables thinking on gemini 2_5 and omits temperature on openai reasoning models`() {
+        val gemini25 = buildLlmRequestBody(
+            LlmConfig(true, LlmProvider.GEMINI, "k", "", "gemini-2.5-flash-lite"),
+            "prompt",
+        )
+        org.junit.Assert.assertTrue(gemini25.contains("\"reasoning_effort\":\"none\""))
+        org.junit.Assert.assertTrue(gemini25.contains("\"response_format\":{\"type\":\"json_object\"}"))
+
+        val gemini3 = buildLlmRequestBody(
+            LlmConfig(true, LlmProvider.GEMINI, "k", "", "gemini-3.5-flash-lite"),
+            "prompt",
+        )
+        org.junit.Assert.assertTrue(gemini3.contains("\"reasoning_effort\":\"low\""))
+
+        val gpt5Nano = buildLlmRequestBody(
+            LlmConfig(true, LlmProvider.OPENAI, "k", "", "gpt-5-nano"),
+            "prompt",
+        )
+        org.junit.Assert.assertFalse(gpt5Nano.contains("\"temperature\""))
+        org.junit.Assert.assertTrue(gpt5Nano.contains("\"max_completion_tokens\""))
+        org.junit.Assert.assertTrue(gpt5Nano.contains("\"reasoning_effort\":\"minimal\""))
+
+        val custom = buildLlmRequestBody(
+            LlmConfig(true, LlmProvider.CUSTOM, "k", "https://example.com/v1/chat/completions", "local-model"),
+            "prompt",
+        )
+        org.junit.Assert.assertFalse(custom.contains("\"response_format\""))
+        org.junit.Assert.assertTrue(custom.contains("\"temperature\":0.0"))
     }
 
     @Test

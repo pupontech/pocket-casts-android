@@ -36,6 +36,8 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     private var playbackSpeed = 1.0
     private var adjustDuration = false
     private var adIntervals: List<AdSkipInterval> = emptyList()
+    private var sponsorChapterRanges: List<LongRange> = emptyList()
+    private var lastPassedMarkerCount: Int = -1
     private val adMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0xF2FFB300.toInt()
@@ -80,8 +82,12 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         this.currentTime = currentTime
         seekBar.progress = currentTime.inWholeSeconds.toInt()
         updateTextViews()
-        if (adIntervals.isNotEmpty()) {
-            invalidate()
+        if (adIntervals.isNotEmpty() || sponsorChapterRanges.isNotEmpty()) {
+            val passedCount = countPassedMarkers(currentTime.inWholeMilliseconds)
+            if (passedCount != lastPassedMarkerCount) {
+                lastPassedMarkerCount = passedCount
+                invalidate()
+            }
         }
     }
 
@@ -90,6 +96,10 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
             return
         }
         this.chapters = chapters
+        this.sponsorChapterRanges = chapters
+            .filter { !it.selected && SponsorChapterDetector.isSponsorChapter(it.title) }
+            .map { it.startTime.inWholeMilliseconds..it.endTime.inWholeMilliseconds }
+        this.lastPassedMarkerCount = -1
         updateTextViews()
         invalidate()
     }
@@ -104,8 +114,20 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
     fun setAdIntervals(intervals: List<AdSkipInterval>) {
         if (this.adIntervals != intervals) {
             this.adIntervals = intervals
+            this.lastPassedMarkerCount = -1
             invalidate()
         }
+    }
+
+    private fun countPassedMarkers(currentMs: Long): Int {
+        var passed = 0
+        for (interval in adIntervals) {
+            if (interval.endMs <= currentMs) passed++
+        }
+        for (range in sponsorChapterRanges) {
+            if (range.last <= currentMs) passed++
+        }
+        return passed
     }
 
     fun setPlaybackSpeed(playbackSpeed: Double) {
@@ -221,10 +243,8 @@ class PlayerSeekBar @JvmOverloads constructor(context: Context, attrs: Attribute
         for (interval in adIntervals) {
             drawMarker(interval.startMs, interval.endMs)
         }
-        for (chapter in chapters) {
-            if (!chapter.selected && SponsorChapterDetector.isSponsorChapter(chapter.title)) {
-                drawMarker(chapter.startTime.inWholeMilliseconds, chapter.endTime.inWholeMilliseconds)
-            }
+        for (range in sponsorChapterRanges) {
+            drawMarker(range.first, range.last)
         }
     }
 

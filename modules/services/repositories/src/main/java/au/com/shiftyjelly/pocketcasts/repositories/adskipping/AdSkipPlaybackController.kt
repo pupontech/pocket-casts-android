@@ -34,9 +34,9 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * Coordinates episode ad-skip analysis, sponsor-chapter deselection, hands-free auto-skipping,
- * and 10-second Undo state outside [au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager]
- * to keep upstream playback diffs minimal.
+ * Coordinates episode ad-skip analysis, sponsor-chapter deselection, live fingerprint timeline
+ * re-alignment, hands-free auto-skipping, and 10-second Undo state outside
+ * [au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager] to keep upstream diffs minimal.
  */
 @Singleton
 class AdSkipPlaybackController @Inject constructor(
@@ -53,6 +53,7 @@ class AdSkipPlaybackController @Inject constructor(
         fun isPlaying(): Boolean
         suspend fun isCastConnected(): Boolean
         fun isSleepBoundaryActive(): Boolean
+        fun crossesSleepBoundary(fromMs: Long, targetMs: Long): Boolean = isSleepBoundaryActive()
         fun ensureChaptersObserved(episodeUuid: String)
         fun reapplyChapters(chapters: Chapters)
         suspend fun seekPastAd(positionMs: Int)
@@ -62,6 +63,7 @@ class AdSkipPlaybackController @Inject constructor(
     private var host: Host? = null
 
     private var adSkipAnalysisJob: Job? = null
+    private var fingerprintObserverJob: Job? = null
     private var undoExpiryJob: Job? = null
     private val adSkipGeneration = AtomicLong(0)
     private val adSkipState = MutableStateFlow<AdSkipState?>(null)
@@ -77,6 +79,9 @@ class AdSkipPlaybackController @Inject constructor(
 
     @Volatile
     private var chapterSuggestions = emptyList<AdSkipInterval>()
+
+    @Volatile
+    private var activeSponsorChapterRanges = emptyList<LongRange>()
 
     val suggestedAd: StateFlow<AdSkipInterval?> = adSkipState
         .map { it?.suggestion }
@@ -102,17 +107,17 @@ class AdSkipPlaybackController @Inject constructor(
                 )
             }
 
-            sponsorChapters > 0 && FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) -> {
+            state?.recentAutoSkip != null && now < state.recentAutoSkip.expiresAtMs -> {
+                AdSkipUiStatus.AutoSkipped(state.recentAutoSkip.skippedFromMs, state.recentAutoSkip.interval)
+            }
+
+            state?.suggestion != null -> AdSkipUiStatus.AdDetected(state.suggestion)
+
+            sponsorChapters > 0 && FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) && (state == null || state.intervals.isEmpty()) -> {
                 AdSkipUiStatus.SkippingSponsorChapters(sponsorChapters)
             }
 
             state == null -> AdSkipUiStatus.Hidden
-
-            state.recentAutoSkip != null && now < state.recentAutoSkip.expiresAtMs -> {
-                AdSkipUiStatus.AutoSkipped(state.recentAutoSkip.skippedFromMs, state.recentAutoSkip.interval)
-            }
-
-            state.suggestion != null -> AdSkipUiStatus.AdDetected(state.suggestion)
 
             state.phase is AdSkipPhase.Scanning -> when (modelState) {
                 is EnglishAdSpeechModel.State.Downloading -> AdSkipUiStatus.DownloadingModel(modelState.progressPercent)
@@ -144,6 +149,7 @@ class AdSkipPlaybackController @Inject constructor(
         observedChaptersEpisodeUuid = episodeUuid
         latestRawChapters = Chapters()
         chapterSuggestions = emptyList()
+        activeSponsorChapterRanges = emptyList()
         sponsorChapterCount.value = 0
         suppressedSponsorChapterIndices.value = emptySet()
         recentChapterUndo.value = null
@@ -153,8 +159,13 @@ class AdSkipPlaybackController @Inject constructor(
         latestRawChapters = chapters
         val currentEpisode = host?.getCurrentEpisode()
         val auto = isAutoSkipEnabledFor(currentEpisode)
-        val suggestions = if (!auto && isAdSkipEnabledFor(currentEpisode)) {
-            SponsorChapterDetector.sponsorChapters(chapters).map {
+        val sponsorList = if (isAdSkipEnabledFor(currentEpisode)) {
+            SponsorChapterDetector.sponsorChapters(chapters)
+        } else {
+            emptyList()
+        }
+        val suggestions = if (!auto) {
+            sponsorList.map {
                 AdSkipInterval(it.startTime.inWholeMilliseconds, it.endTime.inWholeMilliseconds, hasReturnCue = true)
             }
         } else {
@@ -169,10 +180,16 @@ class AdSkipPlaybackController @Inject constructor(
         } else {
             chapters to 0
         }
+        activeSponsorChapterRanges = if (auto) {
+            effectiveChapters
+                .filter { !it.selected && SponsorChapterDetector.isSkippableSponsorChapter(it) }
+                .map { it.startTime.inWholeMilliseconds..it.endTime.inWholeMilliseconds }
+        } else {
+            emptyList()
+        }
         sponsorChapterCount.value = sponsorCount
         if (sponsorCount > 0) {
             Timber.i("SponsorChapterDetector: skipping %d sponsor chapter(s) via chapters", sponsorCount)
-            clear()
         }
         return effectiveChapters
     }
@@ -186,10 +203,11 @@ class AdSkipPlaybackController @Inject constructor(
         val raw = latestRawChapters.firstOrNull { it.index == chapter.index && it.startTime == chapter.startTime } ?: return false
         if (!raw.selected) return true
         val currentHost = host ?: return false
+        val chapterEndMs = raw.endTime.inWholeMilliseconds
         if (!isAutoSkipEnabledFor(currentHost.getCurrentEpisode()) ||
             !SponsorChapterDetector.isSkippableSponsorChapter(raw) ||
             raw.index in suppressedSponsorChapterIndices.value ||
-            currentHost.isSleepBoundaryActive() || !currentHost.isPlaying()
+            currentHost.crossesSleepBoundary(skippedFromMs, chapterEndMs) || !currentHost.isPlaying()
         ) {
             return false
         }
@@ -223,11 +241,11 @@ class AdSkipPlaybackController @Inject constructor(
         val currentHost = host ?: return
         currentHost.playbackScope.launch {
             if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
-                DownloadedAudioTranscriber.releaseCachedModel()
+                DownloadedAudioTranscriber.releaseCachedModelAsync()
             }
             currentHost.reapplyChapters(latestRawChapters)
             val episode = currentHost.getCurrentEpisode()
-            if (episode == null || sponsorChapterCount.value > 0) {
+            if (episode == null) {
                 clear()
             } else {
                 prepare(episode, currentHost.isCastConnected())
@@ -243,7 +261,6 @@ class AdSkipPlaybackController @Inject constructor(
         }
         val currentPlayer = currentHost.currentPlayer()
         if (!isAdSkipEnabledFor(episode) ||
-            sponsorChapterCount.value > 0 ||
             Util.getAppPlatform(application) != AppPlatform.Phone ||
             isCastConnected || !episode.isAudio || currentPlayer?.isRemote != false
         ) {
@@ -271,6 +288,7 @@ class AdSkipPlaybackController @Inject constructor(
         }
 
         adSkipAnalysisJob?.cancel()
+        fingerprintObserverJob?.cancel()
         val generation = adSkipGeneration.incrementAndGet()
         adSkipState.value = AdSkipState(
             episodeUuid = episode.uuid,
@@ -282,44 +300,72 @@ class AdSkipPlaybackController @Inject constructor(
             llmSignature = llmSignature,
             phase = AdSkipPhase.Scanning(0),
         )
-        val suggestions = chapterSuggestions
-        if (suggestions.isNotEmpty()) {
-            publishAdIntervals(generation, suggestions, finished = true)
-            return
+        val initialChapterSuggestions = chapterSuggestions
+        if (initialChapterSuggestions.isNotEmpty()) {
+            publishAdIntervals(generation, initialChapterSuggestions, finished = false)
         }
         val podcastUuid = (episode as? PodcastEpisode)?.podcastUuid
         val playbackState = currentHost.currentPlaybackState()
         val durationMs = maxOf(episode.durationMs.toLong(), playbackState.durationMs.toLong())
         val startHintMs = playbackState.positionMs.toLong().coerceAtLeast(0L)
+        val episodeContext = EpisodeAdContext(
+            podcastTitle = playbackState.podcast?.title,
+            episodeTitle = episode.title,
+        ).takeIf { !it.podcastTitle.isNullOrBlank() || !it.episodeTitle.isNullOrBlank() }
+
         adSkipAnalysisJob = currentHost.playbackScope.launch {
             try {
                 val fastResult = adSkipAnalysis.fastAnalysis(
                     podcastUuid = podcastUuid,
                     episodeUuid = episode.uuid,
                     episodeDurationMs = durationMs,
+                    episodeContext = episodeContext,
                 )
-                val fastIntervals = fastResult.intervals.filter { it.endMs > it.startMs }
+                val fastIntervals = filterOutSponsorChapters(
+                    mergeAdIntervalSources(initialChapterSuggestions, fastResult.intervals.filter { it.endMs > it.startMs }),
+                )
 
-                if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) || sponsorChapterCount.value > 0) {
+                if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
                     return@launch
                 }
+
+                // Persist reference-time transcript intervals so live fingerprint updates can re-align them.
+                adSkipState.update { current ->
+                    if (current != null && current.generation == generation) {
+                        current.copy(
+                            referenceTranscriptIntervals = fastResult.referenceTranscriptIntervals,
+                            showNotesIntervals = fastResult.showNotesIntervals,
+                            ranFullLocalAsr = false,
+                        )
+                    } else {
+                        current
+                    }
+                }
+
                 if (localFile == null || fastResult.shouldSkipLocalTranscription) {
                     if (localFile != null && fastResult.shouldSkipLocalTranscription) {
                         Timber.i(
-                            "AdSkipPlaybackController: using transcript-first results for %s (generated=%s, intervals=%d); skipping local Vosk",
+                            "AdSkipPlaybackController: using transcript-first results for %s (generated=%s, intervals=%d); skipping full local ASR",
                             episode.uuid,
                             fastResult.transcriptIsGenerated,
                             fastIntervals.size,
                         )
                     }
                     publishAdIntervals(generation, fastIntervals, finished = true)
+                    startFingerprintObserver(
+                        generation = generation,
+                        episodeUuid = episode.uuid,
+                        localFile = localFile,
+                        initialChapterSuggestions = initialChapterSuggestions,
+                        episodeContext = episodeContext,
+                    )
                     return@launch
                 }
                 if (fastIntervals.isNotEmpty()) {
                     publishAdIntervals(generation, fastIntervals, finished = false)
                 }
 
-                val voskIntervals = adSkipAnalysis.intervals(
+                val asrIntervals = adSkipAnalysis.intervals(
                     file = localFile,
                     onProgress = { percent ->
                         adSkipState.update { current ->
@@ -331,16 +377,22 @@ class AdSkipPlaybackController @Inject constructor(
                         }
                     },
                     onPartialIntervals = { partial ->
-                        if (sponsorChapterCount.value == 0) {
-                            val combined = mergeAdIntervalSources(fastIntervals, partial)
-                            publishAdIntervals(generation, combined, finished = false)
-                        }
+                        val combined = filterOutSponsorChapters(mergeAdIntervalSources(fastIntervals, partial))
+                        publishAdIntervals(generation, combined, finished = false)
                     },
                     startHintMs = startHintMs,
+                    episodeContext = episodeContext,
                 ).filter { it.endMs > it.startMs }
 
-                if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP) && sponsorChapterCount.value == 0) {
-                    val combined = mergeAdIntervalSources(fastIntervals, voskIntervals)
+                if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
+                    adSkipState.update { current ->
+                        if (current != null && current.generation == generation) {
+                            current.copy(ranFullLocalAsr = true)
+                        } else {
+                            current
+                        }
+                    }
+                    val combined = filterOutSponsorChapters(mergeAdIntervalSources(fastIntervals, asrIntervals))
                     publishAdIntervals(generation, combined, finished = true)
                 }
             } catch (error: CancellationException) {
@@ -351,6 +403,60 @@ class AdSkipPlaybackController @Inject constructor(
             } catch (error: LinkageError) {
                 Timber.w(error, "Ad analysis native code unavailable; continuing playback without skips")
                 markFailedOrReady(generation, error.message ?: error.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun startFingerprintObserver(
+        generation: Long,
+        episodeUuid: String,
+        localFile: File?,
+        initialChapterSuggestions: List<AdSkipInterval>,
+        episodeContext: EpisodeAdContext?,
+    ) {
+        val currentHost = host ?: return
+        val versionFlow = runCatching { adSkipAnalysis.fingerprintMappingVersion }.getOrNull() ?: return
+        fingerprintObserverJob?.cancel()
+        fingerprintObserverJob = currentHost.playbackScope.launch {
+            val scannedGapKeys = mutableSetOf<LongRange>()
+            var daiScannedIntervals = emptyList<AdSkipInterval>()
+            versionFlow.drop(1).collect {
+                val state = adSkipState.value ?: return@collect
+                if (state.generation != generation || state.episodeUuid != episodeUuid || state.ranFullLocalAsr) {
+                    return@collect
+                }
+                val remappedTranscript = if (state.referenceTranscriptIntervals.isNotEmpty()) {
+                    adSkipAnalysis.remapReferenceIntervals(episodeUuid, state.referenceTranscriptIntervals)
+                } else {
+                    emptyList()
+                }
+                val newGaps = if (localFile != null) {
+                    adSkipAnalysis.currentDaiInsertionGaps(episodeUuid).filter { gap ->
+                        scannedGapKeys.none { prev -> gap.first <= prev.last && gap.last >= prev.first }
+                    }
+                } else {
+                    emptyList()
+                }
+                if (newGaps.isNotEmpty() && localFile != null) {
+                    scannedGapKeys += newGaps
+                    val found = runCatching {
+                        adSkipAnalysis.scanDaiWindows(localFile, newGaps, episodeContext)
+                    }.getOrDefault(emptyList())
+                    if (found.isNotEmpty()) {
+                        Timber.i(
+                            "AdSkipPlaybackController: targeted DAI scan for %s found %d interval(s) across %d gap(s)",
+                            episodeUuid,
+                            found.size,
+                            newGaps.size,
+                        )
+                        daiScannedIntervals = mergeAdSkipIntervals(daiScannedIntervals + found)
+                    }
+                }
+                val base = mergeAdSkipIntervals(initialChapterSuggestions + state.showNotesIntervals + remappedTranscript)
+                val combined = filterOutSponsorChapters(mergeAdIntervalSources(base, daiScannedIntervals))
+                if (combined != state.intervals) {
+                    publishAdIntervals(generation, combined, finished = true)
+                }
             }
         }
     }
@@ -366,9 +472,8 @@ class AdSkipPlaybackController @Inject constructor(
             return
         }
         if (episode == null || positionMs < 0) return
-        if (sponsorChapterCount.value > 0) return
         val state = adSkipState.value
-        if (state == null) {
+        if (state == null || state.episodeUuid != episode.uuid) {
             prepare(episode, currentHost.isCastConnected())
             return
         }
@@ -377,21 +482,40 @@ class AdSkipPlaybackController @Inject constructor(
         val now = System.currentTimeMillis()
         val activeUndo = state.recentAutoSkip?.takeIf { now < it.expiresAtMs }
         val currentPlayer = currentHost.currentPlayer()
-        val localFile = state.filePath?.let { File(it) }
-        val matches = state.matches(
+        // Avoid synchronous File.length()/lastModified() disk syscalls every second on playback ticks.
+        val matches = state.matchesRuntime(
             episodeUuid = episode.uuid,
-            filePath = localFile?.let { currentPlayer?.filePath },
+            filePath = state.filePath?.let { currentPlayer?.filePath },
             player = currentPlayer,
-            fileLength = localFile?.length() ?: 0L,
-            fileLastModified = localFile?.lastModified() ?: 0L,
         )
         val pos = positionMs.toLong()
-        val canAct = matches && !currentHost.isSleepBoundaryActive()
-        val activeInterval = if (canAct) {
+        val rawInterval = if (matches) {
             state.intervals.firstOrNull { pos in it.startMs until it.endMs }
         } else {
             null
         }
+
+        // Intentional manual seek into a marked interval suppresses auto-skip for that range
+        // so the listener can hear it through instead of being re-skipped on the next 1 s tick.
+        if (!allowAutoSkip && rawInterval != null && !state.isSuppressed(rawInterval)) {
+            val range = rawInterval.startMs..rawInterval.endMs
+            adSkipState.update { current ->
+                if (current != null && current.generation == state.generation) {
+                    current.copy(
+                        suppressedRanges = current.suppressedRanges + listOf(range),
+                        suggestion = rawInterval,
+                    )
+                } else {
+                    current
+                }
+            }
+            return
+        }
+
+        val durationMs = maxOf(episode.durationMs.toLong(), currentHost.currentPlaybackState().durationMs.toLong())
+        val endsAtEpisodeTail = durationMs > 0L && rawInterval != null && rawInterval.endMs >= durationMs - TAIL_COMPLETION_GUARD_MS
+        val crossesSleep = rawInterval != null && currentHost.crossesSleepBoundary(pos, rawInterval.endMs)
+        val activeInterval = if (rawInterval != null && !crossesSleep) rawInterval else null
         val nextAdStartMs = if (matches) {
             state.intervals.firstOrNull { it.startMs > pos }?.startMs
         } else {
@@ -400,10 +524,11 @@ class AdSkipPlaybackController @Inject constructor(
 
         if (activeInterval != null &&
             activeInterval.hasReturnCue &&
+            !endsAtEpisodeTail &&
             allowAutoSkip &&
             currentHost.isPlaying() &&
             isAutoSkipEnabledFor(episode) &&
-            activeInterval.startMs !in state.skippedStartTimes
+            !state.isSuppressed(activeInterval)
         ) {
             val undo = AutoSkipUndo(
                 skippedFromMs = pos,
@@ -415,13 +540,14 @@ class AdSkipPlaybackController @Inject constructor(
                 seekTarget = null
                 if (current != null &&
                     current.generation == state.generation &&
-                    activeInterval.startMs !in current.skippedStartTimes
+                    !current.isSuppressed(activeInterval)
                 ) {
-                    seekTarget = activeInterval.endMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    val clampedEnd = if (durationMs > 0L) minOf(activeInterval.endMs, durationMs) else activeInterval.endMs
+                    seekTarget = clampedEnd.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     current.copy(
                         suggestion = null,
                         nextAdStartMs = current.intervals.firstOrNull { it.startMs > activeInterval.endMs }?.startMs,
-                        skippedStartTimes = current.skippedStartTimes + activeInterval.startMs,
+                        suppressedRanges = current.suppressedRanges + listOf(activeInterval.startMs..activeInterval.endMs),
                         recentAutoSkip = undo,
                     )
                 } else {
@@ -439,9 +565,9 @@ class AdSkipPlaybackController @Inject constructor(
         adSkipState.update { current ->
             if (current != null && current.generation == state.generation &&
                 (
-                    activeInterval !== current.suggestion ||
+                    activeInterval != current.suggestion ||
                         nextAdStartMs != current.nextAdStartMs ||
-                        activeUndo !== current.recentAutoSkip
+                        activeUndo != current.recentAutoSkip
                     )
             ) {
                 current.copy(
@@ -458,12 +584,14 @@ class AdSkipPlaybackController @Inject constructor(
     @Synchronized
     fun clear() {
         if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
-            DownloadedAudioTranscriber.releaseCachedModel()
+            DownloadedAudioTranscriber.releaseCachedModelAsync()
         }
-        if (adSkipAnalysisJob == null && adSkipState.value == null) return
+        if (adSkipAnalysisJob == null && fingerprintObserverJob == null && adSkipState.value == null) return
         adSkipGeneration.incrementAndGet()
         adSkipAnalysisJob?.cancel()
         adSkipAnalysisJob = null
+        fingerprintObserverJob?.cancel()
+        fingerprintObserverJob = null
         adSkipState.value = null
     }
 
@@ -474,18 +602,15 @@ class AdSkipPlaybackController @Inject constructor(
             val episode = currentHost.getCurrentEpisode() ?: return@launch
             val player = currentHost.currentPlayer() ?: return@launch
             val positionMs = player.getCurrentPositionMs()
-            val localFile = displayedState.filePath?.let { File(it) }
             val isCurrentSource = isAdSkipEnabledFor(episode) &&
                 Util.getAppPlatform(application) == AppPlatform.Phone && !player.isRemote &&
-                displayedState.matches(
+                displayedState.matchesRuntime(
                     episodeUuid = episode.uuid,
-                    filePath = localFile?.let { player.filePath },
+                    filePath = displayedState.filePath?.let { player.filePath },
                     player = player,
-                    fileLength = localFile?.length() ?: 0L,
-                    fileLastModified = localFile?.lastModified() ?: 0L,
                 ) &&
-                displayedState.intervals.any { it === interval } &&
-                displayedState.suggestion === interval &&
+                displayedState.intervals.any { it == interval } &&
+                displayedState.suggestion == interval &&
                 positionMs.toLong() in interval.startMs until interval.endMs
             if (isCurrentSource) {
                 var seekTarget: Int? = null
@@ -495,7 +620,7 @@ class AdSkipPlaybackController @Inject constructor(
                         seekTarget = interval.endMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                         current.copy(
                             suggestion = null,
-                            skippedStartTimes = current.skippedStartTimes + interval.startMs,
+                            suppressedRanges = current.suppressedRanges + listOf(interval.startMs..interval.endMs),
                         )
                     } else {
                         current
@@ -524,10 +649,11 @@ class AdSkipPlaybackController @Inject constructor(
             adSkipState.update { current ->
                 seekTarget = null
                 if (current != null && current.generation == state.generation && current.recentAutoSkip != null) {
+                    val skipped = current.recentAutoSkip.interval
                     seekTarget = current.recentAutoSkip.skippedFromMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     current.copy(
                         recentAutoSkip = null,
-                        skippedStartTimes = current.skippedStartTimes + current.recentAutoSkip.interval.startMs,
+                        suppressedRanges = current.suppressedRanges + listOf(skipped.startMs..skipped.endMs),
                     )
                 } else {
                     current
@@ -536,6 +662,14 @@ class AdSkipPlaybackController @Inject constructor(
             if (seekTarget != null) {
                 currentHost.seekPastAd(requireNotNull(seekTarget))
             }
+        }
+    }
+
+    private fun filterOutSponsorChapters(intervals: List<AdSkipInterval>): List<AdSkipInterval> {
+        val chapterRanges = activeSponsorChapterRanges
+        if (chapterRanges.isEmpty()) return intervals
+        return intervals.filterNot { interval ->
+            chapterRanges.any { chapter -> interval.startMs <= chapter.last && interval.endMs >= chapter.first }
         }
     }
 
@@ -569,11 +703,11 @@ class AdSkipPlaybackController @Inject constructor(
 
     private fun mergeAdIntervalSources(
         fastIntervals: List<AdSkipInterval>,
-        voskIntervals: List<AdSkipInterval>,
+        asrIntervals: List<AdSkipInterval>,
     ): List<AdSkipInterval> {
-        if (fastIntervals.isEmpty()) return voskIntervals.sortedBy(AdSkipInterval::startMs)
-        if (voskIntervals.isEmpty()) return fastIntervals.sortedBy(AdSkipInterval::startMs)
-        val merged = voskIntervals.toMutableList()
+        if (fastIntervals.isEmpty()) return asrIntervals.sortedBy(AdSkipInterval::startMs)
+        if (asrIntervals.isEmpty()) return fastIntervals.sortedBy(AdSkipInterval::startMs)
+        val merged = asrIntervals.toMutableList()
         for (fast in fastIntervals) {
             val overlaps = merged.any { it.startMs <= fast.endMs + 5_000L && fast.startMs <= it.endMs + 5_000L }
             if (!overlaps) merged += fast
@@ -586,9 +720,13 @@ class AdSkipPlaybackController @Inject constructor(
         val latest = adSkipState.value ?: return
         if (latest.generation != generation) return
         val positionMs = currentHost.currentPlaybackState().positionMs.toLong()
-        val canSuggest = !currentHost.isSleepBoundaryActive()
-        val suggestion = if (canSuggest && positionMs >= 0L) {
+        val rawSuggestion = if (positionMs >= 0L) {
             intervals.firstOrNull { positionMs in it.startMs until it.endMs }
+        } else {
+            null
+        }
+        val suggestion = if (rawSuggestion != null && !currentHost.crossesSleepBoundary(positionMs, rawSuggestion.endMs)) {
+            rawSuggestion
         } else {
             null
         }
@@ -627,6 +765,7 @@ class AdSkipPlaybackController @Inject constructor(
 
     private companion object {
         const val AUTO_SKIP_UNDO_WINDOW_MS = 10_000L
+        const val TAIL_COMPLETION_GUARD_MS = 500L
     }
 }
 
@@ -660,9 +799,12 @@ private data class AdSkipState(
     val llmSignature: String = "local",
     val phase: AdSkipPhase = AdSkipPhase.Scanning(0),
     val intervals: List<AdSkipInterval> = emptyList(),
+    val referenceTranscriptIntervals: List<AdSkipInterval> = emptyList(),
+    val showNotesIntervals: List<AdSkipInterval> = emptyList(),
+    val ranFullLocalAsr: Boolean = false,
     val suggestion: AdSkipInterval? = null,
     val nextAdStartMs: Long? = null,
-    val skippedStartTimes: Set<Long> = emptySet(),
+    val suppressedRanges: List<LongRange> = emptyList(),
     val recentAutoSkip: AutoSkipUndo? = null,
 ) {
     fun matches(
@@ -676,4 +818,16 @@ private data class AdSkipState(
         this.player === player &&
         this.fileLength == fileLength &&
         this.fileLastModified == fileLastModified
+
+    fun matchesRuntime(
+        episodeUuid: String?,
+        filePath: String?,
+        player: Player?,
+    ): Boolean = this.episodeUuid == episodeUuid &&
+        this.filePath == filePath &&
+        this.player === player
+
+    fun isSuppressed(interval: AdSkipInterval): Boolean = suppressedRanges.any { suppressed ->
+        interval.startMs <= suppressed.last && interval.endMs >= suppressed.first
+    }
 }

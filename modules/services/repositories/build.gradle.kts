@@ -67,7 +67,11 @@ dependencies {
     implementation(libs.rx2.android)
     implementation(libs.rx2.kotlin)
     implementation(libs.timber)
-    implementation(libs.vosk.android)
+    implementation(libs.sherpa.onnx.android) {
+        artifact {
+            type = "aar"
+        }
+    }
 
     implementation(projects.modules.services.deeplink)
     implementation(projects.modules.services.images)

@@ -12,15 +12,15 @@ object SponsorChapterDetector {
     )
 
     private val phrasePattern = Regex(
-        "\\b(sponsor\\s+(break|read|segment|message|spot|mention|roll|block)s?|" +
+        "\\b(sponsors?\\s+(break|read|segment|message|spot|mention|roll|block|thanks?|thank[-\\s]?you|shout[-\\s]?out|plug|time|corner|note|spotlight|acknowledg(e)?ment|pitch|interlude|bump(er)?)s?|" +
             "sponsored\\s+(by|segment|content|read|message|break)|" +
             "(our|today'?s|show|episode)\\s+sponsors?|" +
             "thank(s|\\s+you)\\s+to\\s+(our\\s+)?sponsors?|" +
-            "ad\\s+(break|read|segment|spot|roll|block)s?|" +
+            "(word|message)\\s+from\\s+our\\s+sponsors?|" +
+            "ads?\\s+(break|read|segment|spot|roll|block|time|plug|interlude|mention|message|shout[-\\s]?out)s?|" +
             "commercial\\s+breaks?|" +
             "(pre|mid|post)[-\\s]?roll\\s+(ads?|sponsors?)?|" +
             "brought\\s+to\\s+you\\s+by|" +
-            "message\\s+from\\s+our\\s+sponsors?|" +
             "paid\\s+promo(tion)?)\\b",
         RegexOption.IGNORE_CASE,
     )
@@ -76,7 +76,18 @@ object SponsorChapterDetector {
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
             .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .replace("&#8217;", "'")
+            .replace("&#8216;", "'")
+            .replace("&rsquo;", "'")
+            .replace("&lsquo;", "'")
             .replace("&quot;", "\"")
+            .replace("&ldquo;", "\"")
+            .replace("&rdquo;", "\"")
+            .replace("&ndash;", "-")
+            .replace("&mdash;", "-")
+            .replace("&#8211;", "-")
+            .replace("&#8212;", "-")
 
         val entries = mutableListOf<Pair<Long, String>>()
         for (rawLine in plain.lineSequence()) {
@@ -107,9 +118,10 @@ object SponsorChapterDetector {
         for (index in ordered.indices) {
             val (startMs, title) = ordered[index]
             if (!isSponsorChapter(title)) continue
-            val nextStartMs = ordered.getOrNull(index + 1)?.first ?: episodeDurationMs
-            val endMs = if (nextStartMs > startMs) nextStartMs else continue
-            if (endMs - startMs <= 10 * 60 * 1000L) {
+            val nextEntryStartMs = ordered.getOrNull(index + 1)?.first
+            val endMs = (nextEntryStartMs ?: episodeDurationMs).takeIf { it > startMs } ?: continue
+            val maxDurationMs = if (nextEntryStartMs != null) 10 * 60 * 1000L else 3 * 60 * 1000L
+            if (endMs - startMs <= maxDurationMs) {
                 sponsorIntervals += AdSkipInterval(startMs, endMs, hasReturnCue = true)
             }
         }

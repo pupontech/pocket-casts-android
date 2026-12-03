@@ -177,6 +177,39 @@ class EpisodeTranscriptAdSourceTest {
         assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(segments.take(40) + segments.takeLast(40), 100_000L))
         val sparse = segments.map { it.copy(endMs = it.startMs + 10) }
         assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(sparse + sparse, 100_000L))
+        // Reject transcript that overruns a shorter DAI audio copy by more than maxGap.
+        val longerTranscript = List(150) { AdSpeechSegment(it * 1000L, (it + 1L) * 1000L, "speech") }
+        assertFalse(EpisodeTranscriptAdSource.hasFullTranscriptCoverage(longerTranscript, 100_000L))
+    }
+
+    @Test
+    fun `loadTranscriptQuickly falls back to generated transcript when primary text has no timings`() = runTest {
+        val untimedPrimary = Transcript.Text(
+            entries = listOf(TranscriptEntry.Text("Plain text only", startTimeMs = -1L, endTimeMs = -1L)),
+            type = TranscriptType.Html,
+            url = "https://example.com/plain.html",
+            isGenerated = false,
+            episodeUuid = "ep-untimed",
+            podcastUuid = "pod-1",
+        )
+        val generated = Transcript.Text(
+            entries = listOf(TranscriptEntry.Text("Timed generated", startTimeMs = 0L, endTimeMs = 2_000L)),
+            type = TranscriptType.Vtt,
+            url = "https://example.com/gen.vtt",
+            isGenerated = true,
+            episodeUuid = "ep-untimed",
+            podcastUuid = "pod-1",
+        )
+        val manager = FakeTranscriptManager(
+            available = true,
+            generatedAvailable = true,
+            onLoadTranscript = { untimedPrimary },
+            onLoadGenerated = { generated },
+        )
+
+        val result = EpisodeTranscriptAdSource.loadTranscriptQuickly(manager, "ep-untimed")
+
+        assertEquals(generated, result)
     }
 
     private class FakeTranscriptManager(
