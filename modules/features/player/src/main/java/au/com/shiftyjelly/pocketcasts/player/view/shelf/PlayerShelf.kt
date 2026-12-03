@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -371,19 +373,38 @@ private fun EffectsButton(
 }
 
 @Composable
-private fun SleepButton(
+internal fun SleepButton(
     playerColors: PlayerColors,
     onClick: () -> Unit,
     isSleepRunning: Boolean = false,
+    onAnimationFrame: ((Float) -> Unit)? = null,
 ) {
+    val isEInk = MaterialTheme.theme.isEInk
     val sleepTint = if (isSleepRunning) playerColors.highlight01 else playerColors.contrast03
     val alpha = if (isSleepRunning) 1f else AndroidColor.alpha(sleepTint.toArgb()) / 255f * 2f
+    val sleepDescription = stringResource(LR.string.player_sleep_timer)
+    if (isEInk) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.alpha(alpha),
+        ) {
+            Icon(
+                painter = painterResource(id = IR.drawable.ic_sleep),
+                contentDescription = sleepDescription,
+                tint = sleepTint,
+            )
+        }
+        return
+    }
     val lottieComposition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.sleep_button))
     val progress by animateLottieCompositionAsState(
         lottieComposition,
         iterations = LottieConstants.IterateForever,
         isPlaying = isSleepRunning,
     )
+    if (isSleepRunning && onAnimationFrame != null) {
+        onAnimationFrame(progress)
+    }
     val dynamicProperties = rememberLottieDynamicProperties(
         rememberLottieDynamicProperty(
             property = LottieProperty.COLOR_FILTER,
@@ -393,7 +414,9 @@ private fun SleepButton(
     )
     IconButton(
         onClick = onClick,
-        modifier = Modifier.alpha(alpha),
+        modifier = Modifier
+            .alpha(alpha)
+            .semantics { contentDescription = sleepDescription },
     ) {
         LottieAnimation(
             composition = lottieComposition,

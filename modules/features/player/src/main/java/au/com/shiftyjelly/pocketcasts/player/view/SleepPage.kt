@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
 import androidx.compose.material.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import au.com.shiftyjelly.pocketcasts.compose.components.NumberStepper
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH10
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH30
 import au.com.shiftyjelly.pocketcasts.compose.components.TextP40
+import au.com.shiftyjelly.pocketcasts.compose.theme
 import au.com.shiftyjelly.pocketcasts.player.R
 import au.com.shiftyjelly.pocketcasts.ui.theme.Theme
 import com.airbnb.lottie.LottieDrawable
@@ -53,7 +55,6 @@ import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.airbnb.lottie.model.KeyPath
-import kotlin.math.floor
 import au.com.shiftyjelly.pocketcasts.images.R as IR
 import au.com.shiftyjelly.pocketcasts.localization.R as LR
 
@@ -259,11 +260,29 @@ private fun SleepSeparator(colors: SleepColors) {
 }
 
 @Composable
-private fun SleepAnimation(colors: SleepColors) {
+internal fun SleepAnimation(
+    colors: SleepColors,
+    onAnimationFrame: ((Float) -> Unit)? = null,
+) {
+    val isEInk = MaterialTheme.theme.isEInk
+    val context = LocalContext.current
+    val animationsEnabled = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    if (isEInk || !animationsEnabled) {
+        Icon(
+            painter = painterResource(id = IR.drawable.ic_sleep),
+            contentDescription = stringResource(LR.string.player_sleep_timer),
+            tint = colors.highlight,
+            modifier = Modifier
+                .padding(top = 32.dp)
+                .size(72.dp),
+        )
+        return
+    }
     val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.sleep_button))
     val progress by animateLottieCompositionAsState(composition, iterations = LottieConstants.IterateForever)
-    val context = LocalContext.current
-    val animationsEnabled = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f }
+    onAnimationFrame?.invoke(progress)
     val tint = colors.highlight.toArgb()
     val drawable = remember(composition, tint) {
         LottieDrawable().apply {
@@ -279,7 +298,7 @@ private fun SleepAnimation(colors: SleepColors) {
                 val width = drawable.intrinsicWidth
                 val height = drawable.intrinsicHeight
                 if (width <= 0 || height <= 0) return@drawBehind
-                drawable.progress = if (animationsEnabled) progress else composition?.let { it.getProgressForFrame(floor(it.endFrame)) } ?: 0f
+                drawable.progress = progress
                 drawable.setBounds(0, 0, width, height)
                 val scale = maxOf(size.width / width, size.height / height)
                 val canvas = drawContext.canvas.nativeCanvas
