@@ -21,6 +21,7 @@ import au.com.shiftyjelly.pocketcasts.compose.components.TextP50
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.player.viewmodel.PlayerViewModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanSource
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
 import au.com.shiftyjelly.pocketcasts.utils.toHhMmSs
 import kotlin.math.roundToLong
@@ -217,7 +218,7 @@ internal fun AdSkipStatusBanner(
             } else {
                 null
             }
-            val text = when {
+            val baseText = when {
                 status.adCount == 0 -> stringResource(LR.string.ad_skip_ready_none)
 
                 status.adCount == 1 && nextAdStartMs != null && nextAdCountdownLabel != null -> stringResource(
@@ -248,7 +249,17 @@ internal fun AdSkipStatusBanner(
 
                 else -> stringResource(LR.string.ad_skip_ready_count, status.adCount)
             }
-            AdSkipStatusLabel(text = text, playerColors = playerColors)
+            val sourceLabel = when (status.scanSource) {
+                AdSkipScanSource.NONE -> null
+                AdSkipScanSource.TRANSCRIPT -> stringResource(LR.string.ad_skip_source_transcript)
+                AdSkipScanSource.PARAKEET -> stringResource(LR.string.ad_skip_source_parakeet)
+                AdSkipScanSource.ZIPFORMER -> stringResource(LR.string.ad_skip_source_zipformer)
+                AdSkipScanSource.STREAM -> stringResource(LR.string.ad_skip_source_stream)
+            }
+            AdSkipStatusLabel(
+                text = formatReadyBannerText(baseText, sourceLabel),
+                playerColors = playerColors,
+            )
         }
 
         is AdSkipUiStatus.Failed -> {
@@ -312,6 +323,8 @@ internal fun realTimeUntilAdMs(
     val safeSpeed = playbackSpeed.takeIf { it > 0.0 } ?: 1.0
     return (playableMs / safeSpeed).roundToLong()
 }
+
+internal fun formatReadyBannerText(baseText: String, sourceLabel: String?): String = if (sourceLabel.isNullOrBlank()) baseText else "$baseText ($sourceLabel)"
 
 internal fun formatAdTimestamp(timestampMs: Long): String {
     return timestampMs.coerceAtLeast(0L).milliseconds.toHhMmSs()
