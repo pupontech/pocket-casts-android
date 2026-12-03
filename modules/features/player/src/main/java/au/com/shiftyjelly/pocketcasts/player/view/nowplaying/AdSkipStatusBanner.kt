@@ -6,18 +6,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.map
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH40
 import au.com.shiftyjelly.pocketcasts.compose.components.TextP50
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
+import au.com.shiftyjelly.pocketcasts.player.viewmodel.PlayerViewModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
 import au.com.shiftyjelly.pocketcasts.utils.toHhMmSs
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.flow.StateFlow
 import au.com.shiftyjelly.pocketcasts.localization.R as LR
 
 internal data class AdSkipTimeContext(
@@ -26,6 +34,53 @@ internal data class AdSkipTimeContext(
     val adjustRemainingTimeDuration: Boolean = false,
     val chapters: Chapters = Chapters(),
 )
+
+/**
+ * Isolates per-second playback-position observations from [PlayerControls] so the play/pause and
+ * skip buttons never recompose on playback ticks, and avoids observing position entirely when the
+ * active banner does not display a live countdown.
+ */
+@Composable
+internal fun AdSkipBannerHost(
+    adSkipStatusFlow: StateFlow<AdSkipUiStatus>,
+    listDataLive: LiveData<PlayerViewModel.ListData>,
+    playerColors: PlayerColors,
+    onSkipClick: (AdSkipInterval) -> Unit,
+    onUndoClick: () -> Unit,
+) {
+    val adSkipStatus by adSkipStatusFlow.collectAsStateWithLifecycle()
+    if (adSkipStatus is AdSkipUiStatus.Hidden) return
+
+    val readyStatus = adSkipStatus as? AdSkipUiStatus.Ready
+    val needsLivePosition = readyStatus?.nextAdStartMs != null
+    val needsTimeContext = needsLivePosition ||
+        adSkipStatus is AdSkipUiStatus.AutoSkipped ||
+        adSkipStatus is AdSkipUiStatus.AdDetected
+
+    val timeContext = if (needsTimeContext) {
+        val observed by remember(listDataLive, needsLivePosition) {
+            listDataLive.map {
+                AdSkipTimeContext(
+                    positionMs = if (needsLivePosition) it.podcastHeader.positionMs.toLong() else 0L,
+                    playbackSpeed = it.podcastHeader.playbackEffects.playbackSpeed,
+                    adjustRemainingTimeDuration = it.podcastHeader.adjustRemainingTimeDuration,
+                    chapters = if (needsLivePosition) it.podcastHeader.chapters else Chapters(),
+                )
+            }
+        }.observeAsState(AdSkipTimeContext())
+        observed
+    } else {
+        AdSkipTimeContext()
+    }
+
+    AdSkipStatusBanner(
+        status = adSkipStatus,
+        playerColors = playerColors,
+        timeContext = timeContext,
+        onSkipClick = onSkipClick,
+        onUndoClick = onUndoClick,
+    )
+}
 
 @Composable
 internal fun AdSkipStatusBanner(

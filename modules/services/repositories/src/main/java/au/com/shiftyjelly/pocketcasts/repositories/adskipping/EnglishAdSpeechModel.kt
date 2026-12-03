@@ -1,32 +1,51 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
+import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
+import au.com.shiftyjelly.pocketcasts.servers.di.Raw
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
-/** Installs the small English Vosk model on first explicit request, in app-private no-backup storage. */
+/**
+ * Installs the on-device Sherpa-ONNX GigaSpeech Zipformer INT8 speech recognizer and Silero VAD v5
+ * models into app-private no-backup storage. Downloads each pinned INT8 model file directly over
+ * HTTPS with Range resume and SHA-256 verification.
+ */
 @Singleton
 class EnglishAdSpeechModel @Inject constructor(
     @ApplicationContext private val context: Context,
+    @Raw rawHttpClient: OkHttpClient,
+    @ApplicationScope applicationScope: CoroutineScope,
 ) {
     sealed interface State {
         data object NotDownloaded : State
@@ -39,11 +58,35 @@ class EnglishAdSpeechModel @Inject constructor(
         data class Failed(val message: String) : State
     }
 
-    private val installMutex = Mutex()
-    private val _state = MutableStateFlow<State>(
-        if (isInstalled(File(context.noBackupFilesDir, MODEL_DIRECTORY))) State.Installed else State.NotDownloaded,
+    private data class ModelArtifact(
+        val fileName: String,
+        val url: String,
+        val expectedSize: Long,
+        val expectedSha256: String,
     )
+
+    private val httpClient: OkHttpClient by lazy {
+        rawHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private val installMutex = Mutex()
+    private val _state = MutableStateFlow<State>(State.NotDownloaded)
     val state: StateFlow<State> = _state.asStateFlow()
+
+    init {
+        // Avoid synchronous disk I/O on the Main thread during cold start.
+        applicationScope.launch(Dispatchers.IO) {
+            val target = File(context.noBackupFilesDir, MODEL_DIRECTORY)
+            if (isInstalledDir(target)) {
+                _state.compareAndSet(State.NotDownloaded, State.Installed)
+            }
+        }
+    }
 
     suspend fun ensureInstalled(): Result<File> = try {
         Result.success(directory())
@@ -53,97 +96,222 @@ class EnglishAdSpeechModel @Inject constructor(
         Result.failure(error)
     }
 
-    /** Returns the installed model directory, downloading and validating it if needed. */
+    /** Checks installation on IO without triggering a download. */
+    suspend fun isInstalled(): Boolean = withContext(Dispatchers.IO) {
+        val installed = isInstalledDir(File(context.noBackupFilesDir, MODEL_DIRECTORY))
+        if (installed) {
+            _state.compareAndSet(State.NotDownloaded, State.Installed)
+        }
+        installed
+    }
+
+    /** Returns the installed model directory, downloading and validating files if needed. */
     suspend fun directory(): File = installMutex.withLock {
         withContext(Dispatchers.IO) {
             val root = context.noBackupFilesDir
             val target = File(root, MODEL_DIRECTORY)
-            if (isInstalled(target)) {
+            if (isInstalledDir(target)) {
+                cleanupLegacyVoskModel(root)
                 _state.value = State.Installed
                 return@withContext target
             }
 
-            val archive = File(root, "$MODEL_DIRECTORY.zip.part")
-            val extraction = File(root, "$MODEL_DIRECTORY.installing")
+            val staging = File(root, "$MODEL_DIRECTORY.installing")
             val previous = File(root, "$MODEL_DIRECTORY.previous")
-            archive.delete()
-            extraction.deleteRecursively()
             previous.deleteRecursively()
+            check(staging.isDirectory || staging.mkdirs()) { "Unable to create model staging directory" }
+
+            val remainingBytes = ARTIFACTS.sumOf { artifact ->
+                val staged = File(staging, artifact.fileName)
+                val part = File(staging, "${artifact.fileName}.part")
+                when {
+                    staged.isFile && staged.length() == artifact.expectedSize -> 0L
+                    part.isFile && part.length() < artifact.expectedSize -> artifact.expectedSize - part.length()
+                    else -> artifact.expectedSize
+                }
+            }
+            check(root.usableSpace >= remainingBytes + MIN_FREE_SPACE_BUFFER_BYTES) {
+                "Insufficient storage space for speech recognition model"
+            }
+
+            var keepPartialOnCancel = false
             try {
-                _state.value = State.Downloading(0L, EXPECTED_ARCHIVE_SIZE)
-                downloadAndVerify(archive)
+                var completedBytes = 0L
+                var lastReportedPercent = -1
+
+                fun reportBytes(downloadedBytes: Long) {
+                    val clamped = downloadedBytes.coerceIn(0L, TOTAL_EXPECTED_BYTES)
+                    val percent = ((clamped * 100L) / TOTAL_EXPECTED_BYTES).toInt().coerceIn(0, 100)
+                    if (percent != lastReportedPercent) {
+                        lastReportedPercent = percent
+                        _state.value = State.Downloading(clamped, TOTAL_EXPECTED_BYTES)
+                    }
+                }
+
+                reportBytes(0L)
+                for (artifact in ARTIFACTS) {
+                    coroutineContext.ensureActive()
+                    val destination = File(staging, artifact.fileName)
+                    if (destination.isFile &&
+                        destination.length() == artifact.expectedSize &&
+                        sha256Hex(destination) == artifact.expectedSha256
+                    ) {
+                        completedBytes += artifact.expectedSize
+                        reportBytes(completedBytes)
+                        continue
+                    }
+                    destination.delete()
+                    val part = File(staging, "${artifact.fileName}.part")
+                    downloadAndVerifyArtifact(
+                        artifact = artifact,
+                        partFile = part,
+                        destination = destination,
+                        onFileProgress = { fileBytes -> reportBytes(completedBytes + fileBytes) },
+                    )
+                    completedBytes += artifact.expectedSize
+                    reportBytes(completedBytes)
+                }
+
                 _state.value = State.Extracting
-                extractVerifiedArchive(archive, extraction)
-                val modelDirectory = File(extraction, MODEL_DIRECTORY)
-                check(isInstalled(modelDirectory)) { "The downloaded archive did not contain a usable model" }
+                check(isInstalledDir(staging)) { "The downloaded speech model is incomplete" }
 
                 if (target.exists() && !target.renameTo(previous)) {
                     error("Unable to stage the existing speech model")
                 }
-                if (!modelDirectory.renameTo(target)) {
+                if (!staging.renameTo(target)) {
                     if (previous.exists()) previous.renameTo(target)
                     error("Unable to publish the speech model")
                 }
                 previous.deleteRecursively()
-                extraction.deleteRecursively()
+                cleanupLegacyVoskModel(root)
                 _state.value = State.Installed
                 target
             } catch (error: CancellationException) {
-                _state.value = if (isInstalled(target)) State.Installed else State.NotDownloaded
+                // Keep verified files and .part files so the next install resumes smoothly.
+                keepPartialOnCancel = true
+                _state.value = if (isInstalledDir(target)) State.Installed else State.NotDownloaded
                 throw error
             } catch (error: Exception) {
                 _state.value = State.Failed(error.message ?: error.javaClass.simpleName)
                 throw error
             } finally {
-                archive.delete()
-                extraction.deleteRecursively()
-                if (previous.exists() && !target.exists()) previous.renameTo(target)
+                if (!keepPartialOnCancel && !isInstalledDir(target)) {
+                    // Leave verified files for resume on transient failures, only clean stale backups.
+                    if (previous.exists() && !target.exists()) previous.renameTo(target)
+                }
             }
         }
     }
 
-    private suspend fun downloadAndVerify(destination: File) {
-        var url = URL(MODEL_URL)
-        var connection: HttpURLConnection? = null
-        try {
-            var hops = 0
-            while (true) {
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    instanceFollowRedirects = false
-                    requestMethod = "GET"
+    private suspend fun downloadAndVerifyArtifact(
+        artifact: ModelArtifact,
+        partFile: File,
+        destination: File,
+        onFileProgress: (Long) -> Unit,
+    ) {
+        var resumeFrom = if (partFile.isFile && partFile.length() in 1L until artifact.expectedSize) {
+            partFile.length()
+        } else {
+            partFile.delete()
+            0L
+        }
+        onFileProgress(resumeFrom)
+
+        var retriedRange = false
+        while (true) {
+            val response = executeHttpsGet(artifact.url, resumeFrom)
+            response.use { res ->
+                when (res.code) {
+                    206 -> {
+                        check(resumeFrom > 0L) { "Unexpected HTTP 206 without Range request" }
+                        streamBodyToFile(
+                            response = res,
+                            partFile = partFile,
+                            append = true,
+                            initialBytes = resumeFrom,
+                            expectedSize = artifact.expectedSize,
+                            onFileProgress = onFileProgress,
+                        )
+                    }
+
+                    200 -> {
+                        streamBodyToFile(
+                            response = res,
+                            partFile = partFile,
+                            append = false,
+                            initialBytes = 0L,
+                            expectedSize = artifact.expectedSize,
+                            onFileProgress = onFileProgress,
+                        )
+                    }
+
+                    416 -> {
+                        check(!retriedRange) { "Model download range error (HTTP 416) for ${artifact.fileName}" }
+                        retriedRange = true
+                        partFile.delete()
+                        resumeFrom = 0L
+                        onFileProgress(0L)
+                        continue
+                    }
+
+                    else -> error("Model download failed with HTTP ${res.code} for ${artifact.fileName}")
                 }
-                check(connection.url.protocol == "https") { "Model download must use HTTPS" }
-                connection.connect()
-                val responseCode = connection.responseCode
-                if (responseCode in REDIRECT_STATUS_CODES) {
-                    check(hops < MAX_REDIRECT_HOPS) { "Model download exceeded $MAX_REDIRECT_HOPS redirects" }
-                    val location = connection.getHeaderField("Location")
-                    require(!location.isNullOrBlank()) { "Redirect missing Location header" }
-                    val next = URL(url, location)
-                    check(next.protocol == "https") { "Model download redirect must use HTTPS" }
-                    connection.disconnect()
-                    connection = null
-                    url = next
-                    hops++
-                    continue
-                }
-                check(responseCode == HttpURLConnection.HTTP_OK) { "Model download failed with HTTP $responseCode" }
-                downloadBody(connection, destination)
-                return
             }
-        } finally {
-            connection?.disconnect()
+            break
+        }
+
+        check(partFile.length() == artifact.expectedSize) {
+            "Model file ${artifact.fileName} size did not match pinned size"
+        }
+        val actualHash = sha256Hex(partFile)
+        if (actualHash != artifact.expectedSha256) {
+            partFile.delete()
+            error("Model file ${artifact.fileName} checksum did not match")
+        }
+        destination.delete()
+        check(partFile.renameTo(destination)) { "Unable to finalize model file ${artifact.fileName}" }
+    }
+
+    private suspend fun executeHttpsGet(initialUrl: String, resumeFromBytes: Long): Response {
+        var currentUrl = initialUrl.toHttpUrlOrNull() ?: error("Invalid model URL")
+        var hops = 0
+        while (true) {
+            coroutineContext.ensureActive()
+            check(currentUrl.isHttps) { "Model download must use HTTPS" }
+            val requestBuilder = Request.Builder()
+                .url(currentUrl)
+                .get()
+            if (resumeFromBytes > 0L) {
+                requestBuilder.header("Range", "bytes=$resumeFromBytes-")
+            }
+            val response = httpClient.newCall(requestBuilder.build()).awaitResponse()
+            if (response.code in REDIRECT_STATUS_CODES) {
+                val location = response.header("Location")
+                response.close()
+                check(hops < MAX_REDIRECT_HOPS) { "Model download exceeded $MAX_REDIRECT_HOPS redirects" }
+                require(!location.isNullOrBlank()) { "Redirect missing Location header" }
+                val nextUrl = currentUrl.resolve(location) ?: error("Invalid redirect URL")
+                check(nextUrl.isHttps) { "Model download redirect must use HTTPS" }
+                currentUrl = nextUrl
+                hops++
+                continue
+            }
+            return response
         }
     }
 
-    private suspend fun downloadBody(connection: HttpURLConnection, destination: File) {
-        val digest = MessageDigest.getInstance("SHA-256")
-        var totalBytes = 0L
-        var lastReportedPercent = 0
-        BufferedInputStream(connection.inputStream).use { input ->
-            FileOutputStream(destination).use { fileOutput ->
+    private suspend fun streamBodyToFile(
+        response: Response,
+        partFile: File,
+        append: Boolean,
+        initialBytes: Long,
+        expectedSize: Long,
+        onFileProgress: (Long) -> Unit,
+    ) {
+        val body = response.body
+        var totalBytes = initialBytes
+        BufferedInputStream(body.byteStream()).use { input ->
+            FileOutputStream(partFile, append).use { fileOutput ->
                 BufferedOutputStream(fileOutput).use { output ->
                     val buffer = ByteArray(BUFFER_SIZE)
                     while (true) {
@@ -151,71 +319,122 @@ class EnglishAdSpeechModel @Inject constructor(
                         val count = input.read(buffer)
                         if (count < 0) break
                         totalBytes += count
-                        check(totalBytes <= EXPECTED_ARCHIVE_SIZE) { "Model archive exceeds expected size" }
-                        digest.update(buffer, 0, count)
+                        check(totalBytes <= expectedSize) { "Model file exceeds expected size" }
                         output.write(buffer, 0, count)
-                        val percent = ((totalBytes * 100L) / EXPECTED_ARCHIVE_SIZE).toInt().coerceIn(0, 100)
-                        if (percent != lastReportedPercent) {
-                            lastReportedPercent = percent
-                            _state.value = State.Downloading(totalBytes, EXPECTED_ARCHIVE_SIZE)
-                        }
+                        onFileProgress(totalBytes)
                     }
                 }
             }
         }
-        check(totalBytes == EXPECTED_ARCHIVE_SIZE) { "Model archive size did not match the pinned size" }
-        check(digest.digest().toHex() == EXPECTED_SHA256) { "Model archive checksum did not match" }
     }
 
-    private suspend fun extractVerifiedArchive(archive: File, destination: File) {
-        check(destination.mkdirs()) { "Unable to create model staging directory" }
-        val root = destination.canonicalFile
-        ZipInputStream(BufferedInputStream(archive.inputStream())).use { zip ->
-            val buffer = ByteArray(BUFFER_SIZE)
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (continuation.isActive) {
+                        continuation.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
+    }
+
+    private suspend fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(BUFFER_SIZE)
+        BufferedInputStream(FileInputStream(file)).use { input ->
             while (true) {
                 coroutineContext.ensureActive()
-                val entry = zip.nextEntry ?: break
-                val relativePath = entry.name.replace('\\', '/')
-                check(!relativePath.startsWith('/') && !Regex("^[A-Za-z]:").containsMatchIn(relativePath)) {
-                    "Archive contains an absolute path"
-                }
-                val output = File(destination, relativePath).canonicalFile
-                check(output.path.startsWith(root.path + File.separator)) { "Archive path escapes model staging directory" }
-                if (entry.isDirectory) {
-                    check(output.isDirectory || output.mkdirs()) { "Unable to create model directory" }
-                } else {
-                    check(output.parentFile?.isDirectory == true || output.parentFile?.mkdirs() == true) {
-                        "Unable to create model file parent"
-                    }
-                    FileOutputStream(output).use { fileOutput ->
-                        BufferedOutputStream(fileOutput).use { stream ->
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val count = zip.read(buffer)
-                                if (count < 0) break
-                                stream.write(buffer, 0, count)
-                            }
-                        }
-                    }
-                }
-                zip.closeEntry()
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
+
+    private fun cleanupLegacyVoskModel(root: File) {
+        runCatching {
+            for (legacyDir in listOf(LEGACY_VOSK_DIRECTORY, LEGACY_GIGASPEECH_DIRECTORY)) {
+                File(root, legacyDir).deleteRecursively()
+                File(root, "$legacyDir.zip.part").delete()
+                File(root, "$legacyDir.installing").deleteRecursively()
+                File(root, "$legacyDir.previous").deleteRecursively()
             }
         }
     }
 
-    private fun isInstalled(directory: File): Boolean = directory.isDirectory && File(directory, "am/final.mdl").isFile
+    companion object {
+        const val MODEL_VERSION_ID = "sherpa-zipformer-small-en-int8-v2"
+        const val MODEL_DIRECTORY = "sherpa-onnx-zipformer-small-en-int8-v2"
+        const val ENCODER_FILE = "encoder.int8.onnx"
+        const val DECODER_FILE = "decoder.onnx"
+        const val JOINER_FILE = "joiner.int8.onnx"
+        const val TOKENS_FILE = "tokens.txt"
+        const val SILERO_VAD_FILE = "silero_vad_v5.onnx"
 
-    private fun ByteArray.toHex(): String = joinToString("") { byte -> "%02x".format(byte) }
+        private const val LEGACY_VOSK_DIRECTORY = "vosk-model-small-en-us-0.15"
+        private const val LEGACY_GIGASPEECH_DIRECTORY = "sherpa-onnx-zipformer-gigaspeech-en-int8-v1"
+        private const val HF_SMALL_ZIPFORMER_BASE = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-small-en-2023-06-26/resolve/main"
+        private const val GH_ASR_MODELS_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 
-    private companion object {
-        const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-        const val MODEL_DIRECTORY = "vosk-model-small-en-us-0.15"
-        const val EXPECTED_SHA256 = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
-        const val EXPECTED_ARCHIVE_SIZE = 41_205_931L
-        const val CONNECT_TIMEOUT_MS = 15_000
-        const val READ_TIMEOUT_MS = 30_000
-        const val BUFFER_SIZE = 64 * 1024
-        const val MAX_REDIRECT_HOPS = 3
+        private val ARTIFACTS = listOf(
+            ModelArtifact(
+                fileName = ENCODER_FILE,
+                url = "$HF_SMALL_ZIPFORMER_BASE/encoder-epoch-99-avg-1.int8.onnx",
+                expectedSize = 26_015_366L,
+                expectedSha256 = "3a6ac78a31cc2c60ca8c1e2e2f43c878fbbcaf051ada4900e0a42ef8ba53d375",
+            ),
+            ModelArtifact(
+                fileName = DECODER_FILE,
+                url = "$HF_SMALL_ZIPFORMER_BASE/decoder-epoch-99-avg-1.onnx",
+                expectedSize = 2_092_621L,
+                expectedSha256 = "1621a13eaa7f6fc52380f025ee2a6a05b56a87754ab5a0f4f580a3928f3467a2",
+            ),
+            ModelArtifact(
+                fileName = JOINER_FILE,
+                url = "$HF_SMALL_ZIPFORMER_BASE/joiner-epoch-99-avg-1.int8.onnx",
+                expectedSize = 259_335L,
+                expectedSha256 = "6b183b6ec656e4d3ca6b86d0aeca992dac14df80aae6b416d7c068d0ff2bd4d7",
+            ),
+            ModelArtifact(
+                fileName = TOKENS_FILE,
+                url = "$HF_SMALL_ZIPFORMER_BASE/tokens.txt",
+                expectedSize = 5_048L,
+                expectedSha256 = "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
+            ),
+            ModelArtifact(
+                fileName = SILERO_VAD_FILE,
+                url = "$GH_ASR_MODELS_BASE/silero_vad_v5.onnx",
+                expectedSize = 2_313_101L,
+                expectedSha256 = "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396",
+            ),
+        )
+
+        private val TOTAL_EXPECTED_BYTES = ARTIFACTS.sumOf { it.expectedSize }
+        private const val MIN_FREE_SPACE_BUFFER_BYTES = 32L * 1024 * 1024
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val READ_TIMEOUT_MS = 30_000L
+        private const val BUFFER_SIZE = 64 * 1024
+        private const val MAX_REDIRECT_HOPS = 5
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+
+        fun isInstalledDir(directory: File): Boolean {
+            if (!directory.isDirectory) return false
+            return ARTIFACTS.all { artifact ->
+                val file = File(directory, artifact.fileName)
+                file.isFile && file.length() == artifact.expectedSize
+            }
+        }
     }
 }

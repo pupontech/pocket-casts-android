@@ -117,4 +117,50 @@ class AdSkipAnalysisTest {
         assertNotEquals(key(), key(s = speech.copy(text = "replacement")))
         assertNotEquals(key(), key(s = speech.copy(endMs = 201)))
     }
+
+    @Test
+    fun `asr transcript cache gzipped round trip preserves segments and silences`() {
+        val dir = temporaryFolder.newFolder("asr-cache")
+        val entry = File(dir, "sample.gz")
+        val original = au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber.TranscriptionResult(
+            segments = listOf(
+                AdSpeechSegment(1_000L, 1_500L, "sponsored"),
+                AdSpeechSegment(1_500L, 2_000L, "by"),
+            ),
+            silenceRangesMs = listOf(0L..900L, 2_100L..3_000L),
+        )
+
+        AsrTranscriptCache.write(entry, original)
+        assertEquals(original, AsrTranscriptCache.read(entry))
+
+        entry.writeBytes(byteArrayOf(0, 1, 2, 3))
+        assertNull(AsrTranscriptCache.read(entry))
+    }
+
+    @Test
+    fun `detectDaiInsertionGaps identifies injected playback audio gaps`() {
+        val entries = listOf(
+            au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager.TimeMappingEntry(
+                playbackTime = 100.0,
+                referenceTime = 100.0,
+            ),
+            au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager.TimeMappingEntry(
+                playbackTime = 120.0,
+                referenceTime = 120.0,
+            ),
+            // 60s dynamically inserted ad: playback advances 65s while reference advances 5s
+            au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager.TimeMappingEntry(
+                playbackTime = 185.0,
+                referenceTime = 125.0,
+            ),
+            au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager.TimeMappingEntry(
+                playbackTime = 205.0,
+                referenceTime = 145.0,
+            ),
+        )
+
+        val gaps = detectDaiInsertionGaps(entries)
+
+        assertEquals(listOf(120_000L..185_000L), gaps)
+    }
 }

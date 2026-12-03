@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.map
 import au.com.shiftyjelly.pocketcasts.compose.AppTheme
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
@@ -75,18 +74,6 @@ fun PlayerControls(
             }
     }.observeAsState(PlayerControlsData())
 
-    val adSkipStatus by playerViewModel.adSkipStatus.collectAsStateWithLifecycle()
-    val adSkipTimeContext by remember {
-        playerViewModel.listDataLive.map {
-            AdSkipTimeContext(
-                positionMs = it.podcastHeader.positionMs.toLong(),
-                playbackSpeed = it.podcastHeader.playbackEffects.playbackSpeed,
-                adjustRemainingTimeDuration = it.podcastHeader.adjustRemainingTimeDuration,
-                chapters = it.podcastHeader.chapters,
-            )
-        }
-    }.observeAsState(AdSkipTimeContext())
-
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -99,10 +86,10 @@ fun PlayerControls(
             onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
             onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
         )
-        AdSkipStatusBanner(
-            status = adSkipStatus,
+        AdSkipBannerHost(
+            adSkipStatusFlow = playerViewModel.adSkipStatus,
+            listDataLive = playerViewModel.listDataLive,
             playerColors = playerColors,
-            timeContext = adSkipTimeContext,
             onSkipClick = { interval -> playerViewModel.skipSuggestedAd(interval) },
             onUndoClick = { playerViewModel.undoAutoSkippedAd() },
         )

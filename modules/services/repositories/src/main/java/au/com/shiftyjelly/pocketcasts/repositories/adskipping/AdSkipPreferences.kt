@@ -30,9 +30,10 @@ enum class LlmProvider(
     GEMINI(
         "Gemini (OpenAI-compatible)",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
     ),
-    OPENAI("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
+    OPENAI("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4.1-nano"),
+    GROQ("Groq (Fast)", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
     CUSTOM("Custom OpenAI-compatible", "", ""),
 }
 

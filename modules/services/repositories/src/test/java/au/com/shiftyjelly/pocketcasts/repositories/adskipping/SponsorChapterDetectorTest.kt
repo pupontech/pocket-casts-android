@@ -28,6 +28,12 @@ class SponsorChapterDetectorTest {
             "Brought to you by Shopify",
             "Paid Promotion",
             "Advertisement",
+            "Sponsor thanks",
+            "Sponsors thank you",
+            "Sponsor shoutout",
+            "Sponsor time",
+            "Word from our sponsor",
+            "Ad time",
         )
         sponsorTitles.forEach { title ->
             assertTrue("Expected sponsor chapter: $title", SponsorChapterDetector.isSponsorChapter(title))
@@ -144,6 +150,28 @@ class SponsorChapterDetectorTest {
 
         assertEquals(
             listOf(AdSkipInterval(300_000L, 420_000L, hasReturnCue = true)),
+            intervals,
+        )
+    }
+
+    @Test
+    fun `decodes curly apostrophe html entities and caps open ended trailing sponsor`() {
+        val html = """
+            <p>00:00 Intro</p>
+            <p>05:00 Today&#8217;s Sponsor &mdash; Acme</p>
+            <p>06:30 Main Show</p>
+            <p>15:00 Sponsor: Trailing Unbounded</p>
+        """.trimIndent()
+
+        // Trailing sponsor runs 15:00..25:00 (10 min unbounded) and must NOT be auto-skipped;
+        // bounded 05:00..06:30 with HTML entities MUST be detected.
+        val intervals = SponsorChapterDetector.extractSponsorIntervalsFromShowNotes(
+            showNotesHtml = html,
+            episodeDurationMs = 25 * 60 * 1000L,
+        )
+
+        assertEquals(
+            listOf(AdSkipInterval(300_000L, 390_000L, hasReturnCue = true)),
             intervals,
         )
     }

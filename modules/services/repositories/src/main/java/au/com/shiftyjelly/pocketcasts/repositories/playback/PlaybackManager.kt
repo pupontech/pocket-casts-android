@@ -272,6 +272,19 @@ open class PlaybackManager @Inject constructor(
                 override fun isPlaying(): Boolean = this@PlaybackManager.isPlaying()
                 override suspend fun isCastConnected(): Boolean = castManager.isConnected()
                 override fun isSleepBoundaryActive(): Boolean = isSleepAfterEpisodeEnabled() || isSleepAfterChapterEnabled()
+                override fun crossesSleepBoundary(fromMs: Long, targetMs: Long): Boolean {
+                    val state = playbackStateRelay.blockingFirst()
+                    if (isSleepAfterEpisodeEnabled() && state.durationMs > 0 && targetMs >= state.durationMs - 2_000L) {
+                        return true
+                    }
+                    if (isSleepAfterChapterEnabled()) {
+                        val currentChapter = state.chapters.firstOrNull { fromMs in it.startTime.inWholeMilliseconds until it.endTime.inWholeMilliseconds }
+                        if (currentChapter != null && targetMs >= currentChapter.endTime.inWholeMilliseconds) {
+                            return true
+                        }
+                    }
+                    return false
+                }
                 override fun ensureChaptersObserved(episodeUuid: String) = onEpisodeChanged(episodeUuid)
                 override fun reapplyChapters(chapters: Chapters) = onChaptersAvailable(chapters)
                 override suspend fun seekPastAd(positionMs: Int) {
