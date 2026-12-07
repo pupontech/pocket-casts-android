@@ -12,13 +12,23 @@ data class AdSkipInterval(
     val startMs: Long,
     val endMs: Long,
     val hasReturnCue: Boolean,
+    val playbackAction: AdPlaybackAction = AdPlaybackAction.AUTO_ELIGIBLE,
 ) {
     internal fun union(other: AdSkipInterval): AdSkipInterval {
         val end = maxOf(endMs, other.endMs)
         return AdSkipInterval(
             startMs = minOf(startMs, other.startMs),
             endMs = end,
-            hasReturnCue = (endMs == end && hasReturnCue) || (other.endMs == end && other.hasReturnCue),
+            hasReturnCue = playbackAction == AdPlaybackAction.AUTO_ELIGIBLE &&
+                other.playbackAction == AdPlaybackAction.AUTO_ELIGIBLE &&
+                ((endMs == end && hasReturnCue) || (other.endMs == end && other.hasReturnCue)),
+            playbackAction = if (playbackAction == AdPlaybackAction.AUTO_ELIGIBLE &&
+                other.playbackAction == AdPlaybackAction.AUTO_ELIGIBLE
+            ) {
+                AdPlaybackAction.AUTO_ELIGIBLE
+            } else {
+                AdPlaybackAction.SUGGEST_ONLY
+            },
         )
     }
 }

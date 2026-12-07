@@ -242,11 +242,7 @@ class AdSkipPlaybackController @Inject constructor(
 
     fun isAdSkipEnabledFor(episode: BaseEpisode?): Boolean = effectiveAdSkipMode(episode) != PodcastAdSkipMode.OFF
 
-    fun isAutoSkipEnabledFor(episode: BaseEpisode?): Boolean = when (effectiveAdSkipMode(episode)) {
-        PodcastAdSkipMode.AUTO -> true
-        PodcastAdSkipMode.SUGGEST, PodcastAdSkipMode.OFF -> false
-        PodcastAdSkipMode.INHERIT -> FeatureFlag.isEnabled(Feature.LOCAL_AD_AUTO_SKIP)
-    }
+    fun isAutoSkipEnabledFor(episode: BaseEpisode?): Boolean = isAdSkipEnabledFor(episode)
 
     fun refresh() {
         val currentHost = host ?: return
@@ -288,11 +284,11 @@ class AdSkipPlaybackController @Inject constructor(
         val resolvedFilePath = localFile?.absolutePath
         val fileLength = localFile?.length() ?: 0L
         val fileLastModified = localFile?.lastModified() ?: 0L
-        val llmSignature = currentLlmSignature()
+        val classifierSignature = currentClassifierSignature()
 
         val currentState = adSkipState.value
         if (currentState?.matches(episode.uuid, resolvedFilePath, currentPlayer, fileLength, fileLastModified) == true &&
-            currentState.llmSignature == llmSignature &&
+            currentState.classifierSignature == classifierSignature &&
             currentState.phase !is AdSkipPhase.Failed
         ) {
             return
@@ -308,7 +304,7 @@ class AdSkipPlaybackController @Inject constructor(
             fileLength = fileLength,
             fileLastModified = fileLastModified,
             generation = generation,
-            llmSignature = llmSignature,
+            classifierSignature = classifierSignature,
             phase = AdSkipPhase.Scanning(0),
         )
         val initialChapterSuggestions = chapterSuggestions
@@ -543,7 +539,6 @@ class AdSkipPlaybackController @Inject constructor(
         }
 
         val durationMs = maxOf(episode.durationMs.toLong(), currentHost.currentPlaybackState().durationMs.toLong())
-        val endsAtEpisodeTail = durationMs > 0L && rawInterval != null && rawInterval.endMs >= durationMs - TAIL_COMPLETION_GUARD_MS
         val crossesSleep = rawInterval != null && currentHost.crossesSleepBoundary(pos, rawInterval.endMs)
         val activeInterval = if (rawInterval != null && !crossesSleep) rawInterval else null
         val nextAdStartMs = if (matches) {
@@ -552,9 +547,9 @@ class AdSkipPlaybackController @Inject constructor(
             null
         }
 
+        // Detected ads always skip while enabled; return-cue metadata does not gate playback.
         if (activeInterval != null &&
-            activeInterval.hasReturnCue &&
-            !endsAtEpisodeTail &&
+            activeInterval.playbackAction == AdPlaybackAction.AUTO_ELIGIBLE &&
             allowAutoSkip &&
             currentHost.isPlaying() &&
             isAutoSkipEnabledFor(episode) &&
@@ -714,11 +709,10 @@ class AdSkipPlaybackController @Inject constructor(
         }
     }
 
-    private fun currentLlmSignature(): String {
+    private fun currentClassifierSignature(): String {
         val asrVersion = adSkipPreferences.getAsrModelPreset().versionId
         val llm = adSkipPreferences.getLlmConfig()
-        if (!llm.isConfigured) return "$asrVersion|local"
-        return "$asrVersion|${llm.provider.name}:${llm.resolvedBaseUrl}:${llm.resolvedModel}"
+        return "$asrVersion|${classifierIdentity(llm)}"
     }
 
     private fun scheduleUndoExpiry(expiresAtMs: Long) {
@@ -807,7 +801,6 @@ class AdSkipPlaybackController @Inject constructor(
 
     private companion object {
         const val AUTO_SKIP_UNDO_WINDOW_MS = 10_000L
-        const val TAIL_COMPLETION_GUARD_MS = 500L
     }
 }
 
@@ -838,7 +831,7 @@ private data class AdSkipState(
     val fileLength: Long,
     val fileLastModified: Long,
     val generation: Long,
-    val llmSignature: String = "local",
+    val classifierSignature: String = "local",
     val phase: AdSkipPhase = AdSkipPhase.Scanning(0),
     val intervals: List<AdSkipInterval> = emptyList(),
     val referenceTranscriptIntervals: List<AdSkipInterval> = emptyList(),
