@@ -150,6 +150,20 @@ class SyncTests(unittest.TestCase):
             sync_stable.push("origin", self.state)
         self.assertEqual(self.remote_heads(), original)
 
+    def test_upstream_workflow_change_stops_before_push(self):
+        os.chdir(self.source)
+        self.git("checkout", "main")
+        Path(".github/workflows").mkdir(parents=True)
+        Path(".github/workflows/upstream.yml").write_text("name: upstream\n")
+        self.commit("upstream workflow")
+        self.git("tag", "-f", "8.26.3")
+        os.chdir(self.checkout)
+        original = self.remote_heads()
+        with self.assertRaisesRegex(RuntimeError, "workflow permissions"):
+            self.prepare()
+        self.assertEqual(self.remote_heads(), original)
+        self.assertFalse(self.state.exists())
+
     def test_prerelease_is_rejected(self):
         with self.assertRaises(ValueError):
             sync_stable.prepare("origin", {"tag_name": "8.27-rc1", "prerelease": True}, self.state)
