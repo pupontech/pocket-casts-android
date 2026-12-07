@@ -1,9 +1,7 @@
 name: Upstream Sync Check
 
 on:
-  schedule:
-    # Weekly Monday at 09:00 UTC
-    - cron: "0 9 * * 1"
+  # Optional diagnostic against main. Scheduled stable updates run in fork-release.yml.
   workflow_dispatch:
 
 permissions:

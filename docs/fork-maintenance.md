@@ -89,25 +89,14 @@ git push --force-with-lease fork personal/daily-driver
 ./gradlew :app:assembleDebugProd -PforkMinify=true
 ```
 
-## Automated CI & Private Releases (`personal/daily-driver` only)
+## Automated Stable Updates & Private Releases (`personal/daily-driver` only)
 
-Two fork-only GitHub Actions workflows live exclusively on `personal/daily-driver` (never on upstreamable feature branches):
-- **`.github/workflows/fork-release.yml`**: Runs ad-skipping unit tests, builds an R8-minified `debugProd` APK (`-PforkMinify=true`), keeps the APK on the build runner, and publishes releases **only to your private releases repo** (`pupontech/pocket-casts-releases`) on `workflow_dispatch` — never publishing public APKs on `pupontech/pocket-casts-android`.
-- **`.github/workflows/upstream-sync-check.yml`**: Runs weekly (or manually) to check how many commits `Automattic/pocket-casts-android:main` is ahead and dry-run tests rebasing `feature/e-ink-theme` and `feature/local-ad-skipping`.
+See [Stable updates and personal APKs](fork-updates.md) for the current schedule, credentials, verification gates, and Obtainium setup.
 
-### Private Releases & Obtainium Setup
-1. Create a GitHub fine-grained Personal Access Token scoped **only** to `pupontech/pocket-casts-releases` with `Contents: Read and write`.
-2. Add it as repository secret `PRIVATE_RELEASES_TOKEN` in `pupontech/pocket-casts-android` (**Settings → Secrets and variables → Actions**).
-3. In **Obtainium**, add `https://github.com/pupontech/pocket-casts-releases` with a read-only fine-grained token (`Contents: Read-only` on `pupontech/pocket-casts-releases`) to get automatic updates on your devices privately.
-
-### Optional Personal Keystore Signing
-By default, `fork-build.gradle` signs `debugProd` with the repo's `debug.keystore` so builds install and upgrade seamlessly out of the box. To sign with your own personal release keystore instead:
-1. Add these GitHub Actions repository secrets (or pass `-PforkKeystorePath` / `FORK_KEYSTORE_*` locally):
-   - `FORK_KEYSTORE_BASE64` (base64-encoded `.jks` file)
-   - `FORK_KEYSTORE_PASSWORD`
-   - `FORK_KEY_ALIAS`
-   - `FORK_KEY_PASSWORD`
-2. Note: Switching signing keys requires uninstalling a previously `debug.keystore`-signed APK once before installing the newly signed APK.
+- `.github/workflows/fork-release.yml` checks stable releases every Monday at 09:00 UTC, merges them into the two feature branches and integration branch, verifies the result, and publishes arm64 and universal APKs only to `pupontech/pocket-casts-releases`.
+- `.github/workflows/upstream-sync-check.yml` remains a manual dry-run diagnostic against upstream `main`.
+- Feature branches contain no fork build or CI configuration. Stable synchronization uses merges and an atomic push, preserving published branch history.
+- Manual update commands above remain available for development against upstream `main`; the scheduled APK channel follows stable releases.
 
 ## Upstreaming `feature/e-ink-theme` to Pocket Casts
 

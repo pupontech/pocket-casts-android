@@ -1,148 +1,208 @@
 name: Fork Build & Release
 
 on:
+  schedule:
+    # Monday, 09:00 UTC (11:00 Israel winter / 12:00 summer).
+    - cron: "0 9 * * 1"
   workflow_dispatch:
     inputs:
-      publish_release:
-        description: "Publish APK to private releases repo (requires PRIVATE_RELEASES_TOKEN secret)"
+      sync_upstream:
+        description: "Merge latest stable upstream before building"
         type: boolean
         default: true
-      release_repo:
-        description: "Target private repository for APK releases (owner/repo)"
-        type: string
-        default: "pupontech/pocket-casts-releases"
+      publish_release:
+        description: "Publish APKs to the private Obtainium repository"
+        type: boolean
+        default: true
       release_tag:
-        description: "Optional release tag (defaults to v<version>-fork.<run_number>)"
+        description: "Optional unique tag to rebuild an existing release"
         type: string
         default: ""
       minified:
-        description: "Enable R8 minification & resource shrinking (-PforkMinify=true)"
+        description: "Enable R8 minification and resource shrinking"
         type: boolean
         default: true
   push:
-    branches:
-      - personal/daily-driver
+    branches: [personal/daily-driver]
 
 permissions:
   contents: read
 
+concurrency:
+  group: fork-stable-release
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Test & Build Fork APK
+    if: github.repository == 'pupontech/pocket-casts-android' && github.ref == 'refs/heads/personal/daily-driver'
+    name: Sync, Validate & Release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      RELEASE_REPO: pupontech/pocket-casts-releases
+      SYNC: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
+      PUBLISH: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+      EXPECTED_SIGNER_SHA256: a7a8cc75251243fcabc1c5ae6c2eaa3c74ad9a464ae4a5679e56820cbd9eadc8
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - name: Plan stable update
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          TAG="$REQUESTED_TAG"
+          if [ "$SYNC" = "true" ]; then
+            gh api repos/Automattic/pocket-casts-android/releases/latest > "$RUNNER_TEMP/upstream.json"
+            UPSTREAM_TAG=$(jq -r .tag_name "$RUNNER_TEMP/upstream.json")
+            [[ "$UPSTREAM_TAG" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "Unexpected stable tag"; exit 1; }
+            if [ -z "$TAG" ]; then TAG="upstream-${UPSTREAM_TAG}"; fi
+          fi
+          if [ -z "$TAG" ]; then TAG="fork-build-${GITHUB_RUN_NUMBER}"; fi
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Invalid release tag"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Verify private destination and skip published releases
+        id: release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "Configure PRIVATE_RELEASES_TOKEN with Contents read/write on the private release repo."; exit 1; }
+          [ "$(gh api "repos/$RELEASE_REPO" --jq .private)" = "true" ] || { echo "Release destination must be private"; exit 1; }
+          if gh api "repos/$RELEASE_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/existing-release.json" 2> "$RUNNER_TEMP/release-error"; then
+            python3 scripts/fork/verify_apks.py --release-json "$RUNNER_TEMP/existing-release.json"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG is already available in the private repository." >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/release-error"
+            exit 1
+          fi
+
+      - name: Prepare stable merges without pushing
+        if: env.SYNC == 'true' && steps.release.outputs.skip != 'true'
+        run: |
+          git config user.name "Fork Sync Bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+          python3 scripts/fork/sync_stable.py prepare --release-json "$RUNNER_TEMP/upstream.json" --state "$RUNNER_TEMP/sync.json"
+
+      - uses: actions/setup-java@v4
+        if: steps.release.outputs.skip != 'true'
         with:
           distribution: temurin
           java-version: "21"
+      - uses: android-actions/setup-android@v3
+        if: steps.release.outputs.skip != 'true'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.release.outputs.skip != 'true'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Decode optional fork signing keystore
+      - name: Decode optional existing signing key
         id: signing
+        if: steps.release.outputs.skip != 'true'
         env:
           FORK_KEYSTORE_BASE64: ${{ secrets.FORK_KEYSTORE_BASE64 }}
+          FORK_KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+          FORK_KEY_ALIAS: ${{ secrets.FORK_KEY_ALIAS }}
+          FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
         run: |
           if [ -n "$FORK_KEYSTORE_BASE64" ]; then
-            echo "$FORK_KEYSTORE_BASE64" | base64 --decode > /tmp/fork-release.jks
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "keystore_path=/tmp/fork-release.jks" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            [ -n "$FORK_KEYSTORE_PASSWORD" ] && [ -n "$FORK_KEY_ALIAS" ] && [ -n "$FORK_KEY_PASSWORD" ] || { echo "Incomplete signing configuration"; exit 1; }
+            printf '%s' "$FORK_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fork-release.jks"
+            echo "keystore_path=$RUNNER_TEMP/fork-release.jks" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run ad-skipping unit tests
-        run: ./gradlew :modules:services:repositories:testDebugUnitTest --tests "*adskipping*" --stacktrace
-
-      - name: Resolve version and build flags
+      - name: Set increasing APK version
         id: meta
+        if: steps.release.outputs.skip != 'true'
         env:
-          MINIFIED: ${{ inputs.minified }}
-          TAG: ${{ inputs.release_tag }}
-          RELEASE_REPO: ${{ inputs.release_repo }}
+          MINIFIED: ${{ github.event_name != 'workflow_dispatch' || inputs.minified }}
         run: |
-          VERSION_NAME=$(grep '^versionName=' version.properties | cut -d'=' -f2 | tr -d '\r')
-          SHORT_SHA=$(git rev-parse --short HEAD)
-          if [ -z "$MINIFIED" ]; then
-            MINIFIED="true"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="v${VERSION_NAME}-fork.${GITHUB_RUN_NUMBER}"
-          fi
-          if [ -z "$RELEASE_REPO" ]; then
-            RELEASE_REPO="pupontech/pocket-casts-releases"
-          fi
-          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Invalid release tag"; exit 1; }
-          [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository"; exit 1; }
-          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "minified=${MINIFIED}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_repo=${RELEASE_REPO}" >> "$GITHUB_OUTPUT"
-          SUFFIX="debugProd"
-          if [ "$MINIFIED" = "true" ]; then
-            SUFFIX="debugProd-minified"
-          fi
-          echo "universal_apk_name=Pocket-Casts-v${VERSION_NAME}-EInk-AdSkip-${SUFFIX}-universal.apk" >> "$GITHUB_OUTPUT"
-          echo "arm64_apk_name=Pocket-Casts-v${VERSION_NAME}-EInk-AdSkip-${SUFFIX}-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
+          python3 scripts/fork/release_version.py --run-number "$GITHUB_RUN_NUMBER" --output "$GITHUB_OUTPUT"
+          echo "minified=$MINIFIED" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Assemble fork APKs (universal and arm64-v8a)
+      - name: Validate fork automation
+        if: steps.release.outputs.skip != 'true'
+        run: python3 -m unittest discover -s scripts/fork -p 'test_*.py' -v
+
+      - name: Run formatting and fork tests
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          ./gradlew spotlessCheck \
+            :modules:services:repositories:testDebugUnitTest --tests '*adskipping*' \
+            :modules:features:player:testDebugUnitTest --stacktrace
+
+      - name: Compile all platforms and lint
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          ./gradlew :app:compileDebugProdKotlin :automotive:compileDebugProdKotlin \
+            :wear:compileDebugProdKotlin :tv:compileDebugProdKotlin :app:lintDebugProd --stacktrace
+
+      - name: Build and verify APKs
+        if: steps.release.outputs.skip != 'true'
         env:
           FORK_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           FORK_KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
           FORK_KEY_ALIAS: ${{ secrets.FORK_KEY_ALIAS }}
           FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
+          VERSION: ${{ steps.meta.outputs.version_name }}
+          MINIFIED: ${{ steps.meta.outputs.minified }}
         run: |
-          ./gradlew :app:assembleDebugProd -PforkMinify=${{ steps.meta.outputs.minified }} -PforkSplitArm64=true --stacktrace
-          cp app/build/outputs/apk/debugProd/app-universal-debugProd.apk "${{ steps.meta.outputs.universal_apk_name }}"
-          cp app/build/outputs/apk/debugProd/app-arm64-v8a-debugProd.apk "${{ steps.meta.outputs.arm64_apk_name }}"
-          ls -lh "${{ steps.meta.outputs.universal_apk_name }}" "${{ steps.meta.outputs.arm64_apk_name }}"
+          ./gradlew :app:assembleDebugProd -PforkMinify="$MINIFIED" -PforkSplitArm64=true --stacktrace
+          mkdir -p "$RUNNER_TEMP/release"
+          cp app/build/outputs/apk/debugProd/app-arm64-v8a-debugProd.apk "$RUNNER_TEMP/release/Pocket-Casts-${VERSION}-arm64-v8a.apk"
+          cp app/build/outputs/apk/debugProd/app-universal-debugProd.apk "$RUNNER_TEMP/release/Pocket-Casts-${VERSION}-universal.apk"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for APK in "$RUNNER_TEMP/release/"*.apk; do
+            "$APKSIGNER" verify --verbose --print-certs "$APK"
+          done
+          python3 scripts/fork/verify_apks.py "$RUNNER_TEMP/release" --version-code '${{ steps.meta.outputs.version_code }}'
+          (cd "$RUNNER_TEMP/release" && sha256sum *.apk > SHA256SUMS)
 
-      - name: Publish Release to Private Releases Repo
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+      - name: Restore upstream version file and push validated branches
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          git restore -- version.properties
+          if [ "$SYNC" = "true" ]; then
+            python3 scripts/fork/sync_stable.py push --state "$RUNNER_TEMP/sync.json"
+          fi
+
+      - name: Publish verified APKs privately
+        if: env.PUBLISH == 'true' && steps.release.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
-          TARGET_REPO: ${{ steps.meta.outputs.release_repo }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          UNIVERSAL_APK: ${{ steps.meta.outputs.universal_apk_name }}
-          ARM64_APK: ${{ steps.meta.outputs.arm64_apk_name }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version_name }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "Private release requested but PRIVATE_RELEASES_TOKEN is missing."
-            exit 1
-          fi
-          if [[ "$(gh repo view "$TARGET_REPO" --json visibility --jq .visibility)" != "PRIVATE" ]]; then
-            echo "APK publication requires a private destination."
-            exit 1
-          fi
-          SIGNING_NOTE="debug.keystore (compatible with existing debugProd installs)"
-          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
-            SIGNING_NOTE="personal fork release keystore"
-          fi
-          NOTES=$(cat <<EOF
-          ## Pocket Casts v${{ steps.meta.outputs.version_name }} — Personal E-Ink & Local/AI Ad-Skipping Build
+          set -euo pipefail
+          [ "$(gh api "repos/$RELEASE_REPO" --jq .private)" = "true" ] || { echo "Destination is no longer private"; exit 1; }
+          {
+            echo "Personal Pocket Casts ${VERSION} with E-Ink and local ad skipping."
+            echo
+            echo "Source commit: ${SOURCE_SHA}"
+            if [ -f .github/fork-upstream.json ]; then
+              echo "Upstream stable: $(jq -r .tag .github/fork-upstream.json) ($(jq -r .sha .github/fork-upstream.json))"
+            fi
+            echo
+            echo "Use arm64-v8a for modern 64-bit ARM devices, or universal for other devices."
+            echo "Package: au.com.shiftyjelly.pocketcasts.debug. Signing key preserved from the fork configuration."
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP/release/"* --repo "$RELEASE_REPO" --target main \
+            --title "Pocket Casts ${VERSION} (E-Ink & Ad Skipping)" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+          echo "Private APK release: https://github.com/$RELEASE_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
-          Built from \`${{ github.repository }}\` (\`personal/daily-driver\`, \`${{ steps.meta.outputs.short_sha }}\`):
-          - **E-Ink Theme** (\`feature/e-ink-theme\`): Pure \`#FFFFFF\`/\`#000000\` high-contrast palette, zero shadows/tints, Lottie & ripple animation suppression.
-          - **Local + AI Ad Skipping** (\`feature/local-ad-skipping\`): Transcript-first detection (skips local ASR when Pocket Casts provides a full timed transcript), Sherpa-ONNX Small Zipformer INT8 fallback with chunk checkpoints & playhead promotion, acoustic silence snapping, sponsor-chapter Undo, optional BYOK LLM classifier, per-podcast modes, and seekbar markers.
-          - **Artifacts**: \`${{ steps.meta.outputs.arm64_apk_name }}\` (arm64-v8a only, smaller download for modern 64-bit ARM devices) and \`${{ steps.meta.outputs.universal_apk_name }}\` (universal).
-          - **Build**: \`debugProd\` (production Pocket Casts servers, \`.debug\` app ID for side-by-side install), R8 minified: \`${{ steps.meta.outputs.minified }}\`, signed with ${SIGNING_NOTE}.
-          EOF
-          )
-          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$UNIVERSAL_APK" "$ARM64_APK" --repo "$TARGET_REPO" --clobber
-            gh release edit "$TAG" --repo "$TARGET_REPO" --notes "$NOTES"
-          else
-            gh release create "$TAG" "$UNIVERSAL_APK" "$ARM64_APK" \
-              --repo "$TARGET_REPO" \
-              --target main \
-              --title "Pocket Casts v${{ steps.meta.outputs.version_name }} — E-Ink & Ad Skipping (${TAG})" \
-              --notes "$NOTES"
-          fi
+      - name: Remove decoded signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fork-release.jks"

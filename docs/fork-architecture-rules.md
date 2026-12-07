@@ -29,6 +29,8 @@ When touching an upstream file, put all business logic, state management, and Co
 - `ThemeColor.kt` → keep `scripts/themes/apply_eink_theme_colors.py` idempotent so any upstream `ThemeColor.kt` conflict is resolved in one command (`git checkout --theirs ... && python scripts/themes/apply_eink_theme_colors.py`).
 
 ## 4. Private Distribution Boundary
+
+Stable update automation (`scripts/fork/`, `.github/fork-upstream.json`, and `docs/fork-updates.md`) belongs only to `personal/daily-driver`. Weekly updates merge stable upstream tags into each feature branch separately, then integrate and validate before an atomic, non-forced push. Keep these automation files out of the feature branches.
 - Keep `pupontech/pocket-casts-android` **source-only** (no public APK releases or public workflow APK artifacts).
 - Publish personal APKs only to the private `pupontech/pocket-casts-releases` repo (or send directly via Blip).
 
