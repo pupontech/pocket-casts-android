@@ -6,6 +6,8 @@ The workflow merges the stable tag separately into `feature/e-ink-theme` and `fe
 
 Formatting, ad-skipping and player tests, all four platform Kotlin compilations, app lint, and the minified APK build must succeed before the workflow pushes the three branches together. The push is atomic and never forced. Concurrent edits that conflict with the prepared branch updates stop publication. A push made with GitHub's workflow token does not trigger a second push build.
 
+Hosted CI runs each platform compilation and lint in separate steps. The default profile limits Gradle to a 4 GiB heap, Kotlin to 2 GiB, and two workers, with project parallelism disabled. Lint uses one worker; APK packaging uses one worker and a 6 GiB Gradle heap. Each Gradle invocation uses a fresh single-use daemon. These settings apply only through `scripts/fork/gradle_ci.sh`; local developer settings remain separate.
+
 ## Private publication
 
 APKs go only to the private `pupontech/pocket-casts-releases` repository. No APKs are uploaded as public workflow artifacts. The workflow checks destination visibility before building and again before publishing.
