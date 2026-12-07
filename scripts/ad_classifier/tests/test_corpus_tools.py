@@ -58,6 +58,21 @@ class CorpusToolsTests(unittest.TestCase):
                            "False skips", "Median boundary error", "P95 boundary error", "Paired show delta"):
                 self.assertIn(metric, report)
 
+    def test_parse_vtt_dedupes_rolling_captions_and_html_entities(self) -> None:
+        vtt = (
+            "WEBVTT\n\n"
+            "00:00:01.000 --> 00:00:03.000\n"
+            "&gt;&gt; investing in innovation, and buying GPUs,\n\n"
+            "00:00:02.500 --> 00:00:05.000\n"
+            "and buying GPUs, that&#39;s huge for the market.\n\n"
+            "00:00:04.800 --> 00:00:06.000\n"
+            "and buying GPUs, that&#39;s huge for the market.\n"
+        )
+        segments = parse_vtt(vtt)
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(segments[0]["text"], ">> investing in innovation, and buying GPUs,")
+        self.assertEqual(segments[1]["text"], "that's huge for the market.")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import html
 import json
 import re
 import struct
@@ -99,16 +100,43 @@ def _timestamp_ms(value: str) -> int:
     return (((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis))
 
 
+def _dedupe_rolling_prefix(prev_text: str, curr_text: str) -> str:
+    prev_words = prev_text.split()
+    curr_words = curr_text.split()
+    if not prev_words or not curr_words:
+        return curr_text
+    if curr_text.lower() == prev_text.lower():
+        return ""
+    max_overlap = min(len(prev_words), len(curr_words))
+    prev_lower = [w.lower() for w in prev_words]
+    curr_lower = [w.lower() for w in curr_words]
+    for k in range(max_overlap, 0, -1):
+        if prev_lower[-k:] == curr_lower[:k]:
+            return " ".join(curr_words[k:])
+    return curr_text
+
+
 def parse_vtt(text: str) -> list[dict[str, Any]]:
     segments = []
+    prev_raw = ""
+    prev_end = -1
     for block in re.split(r"\r?\n\s*\r?\n", text.lstrip("\ufeff")):
         lines = block.strip().splitlines()
         timing = next((i for i, line in enumerate(lines) if "-->" in line), None)
         if timing is None: continue
         left, right = (part.strip().split()[0] for part in lines[timing].split("-->", 1))
         start, end = _timestamp_ms(left), _timestamp_ms(right)
+        if end <= start: continue
         body = " ".join(line.strip() for line in lines[timing + 1:] if line.strip())
         body = re.sub(r"<[^>]*>", "", body)
+        body = html.unescape(body)
+        body = re.sub(r"\s+", " ", body).strip()
+        raw_body = body
+        if body and prev_raw and start <= prev_end + 500:
+            body = _dedupe_rolling_prefix(prev_raw, body)
+        if raw_body:
+            prev_raw = raw_body
+            prev_end = end
         if body: segments.append({"start_ms": start, "end_ms": end, "text": body})
     return segments
 
