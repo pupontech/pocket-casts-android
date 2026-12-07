@@ -62,7 +62,7 @@ def verify_apks(directory, version_code):
                 raise ValueError(f"Missing universal APK ABIs: {abis}")
         else:
             raise ValueError(f"Unexpected APK name: {path.name}")
-        metadata = subprocess.check_output([str(aapt), "dump", "badging", str(path)], text=True)
+        metadata = subprocess.check_output([str(aapt), "dump", "badging", str(path)], encoding="utf-8")
         package = re.search(r"package: name='([^']+)' versionCode='(\d+)'", metadata)
         if not package or package.groups() != ("au.com.shiftyjelly.pocketcasts.debug", str(version_code)):
             raise ValueError(f"Unexpected Android package or versionCode: {path.name}")
