@@ -673,33 +673,62 @@ private fun readFingerprintChunk(raf: RandomAccessFile, offset: Long, buffer: By
 
 /** Persistent on-device skip-map cache backed by the app's no-backup directory. */
 internal object AdSkipCache {
-    fun read(entry: File): List<AdSkipInterval>? {
+    private const val MAGIC = 0x50434137 // "PCA7"
+    private const val FORMAT_VERSION = 7
+
+    fun read(entry: File): List<AdSkipInterval>? = readClassified(entry)?.toAdSkipIntervals()
+
+    fun readClassified(entry: File): List<ClassifiedAdInterval>? {
         if (!entry.isFile) return null
         if (entry.length() < 4) return null
         return try {
-            readIntervals(entry)
-        } catch (_: java.io.IOException) {
+            readVersioned(entry) ?: readLegacyIntervals(entry)?.map { it.toClassifiedAdInterval() }
+        } catch (_: Exception) {
             null
         }
     }
 
-    private fun readIntervals(entry: File): List<AdSkipInterval>? = DataInputStream(entry.inputStream().buffered()).use { input ->
+    private fun readVersioned(entry: File): List<ClassifiedAdInterval>? = DataInputStream(entry.inputStream().buffered()).use { input ->
+        if (entry.length() < 12 || input.readInt() != MAGIC || input.readInt() != FORMAT_VERSION) return@use null
         val count = input.readInt()
-        if (count < 0 || entry.length() != 4L + count * 17L) return@use null
+        if (count < 0 || count > 100_000) return@use null
+        val intervals = List(count) {
+            val start = input.readLong()
+            val end = input.readLong()
+            val returnCue = input.readBoolean()
+            val provenance = AdDetectionProvenance.values().getOrNull(input.readUnsignedByte()) ?: return@use null
+            val action = AdPlaybackAction.values().getOrNull(input.readUnsignedByte()) ?: return@use null
+            ClassifiedAdInterval(start, end, returnCue, provenance, action, input.readDouble(), input.readDouble())
+        }
+        if (input.read() != -1) return@use null
+        intervals
+    }
+
+    private fun readLegacyIntervals(entry: File): List<AdSkipInterval>? = DataInputStream(entry.inputStream().buffered()).use { input ->
+        val count = input.readInt()
+        if (count < 0 || count > 100_000 || entry.length() != 4L + count * 17L) return@use null
         List(count) { AdSkipInterval(input.readLong(), input.readLong(), input.readBoolean()) }
     }
 
-    fun write(entry: File, intervals: List<AdSkipInterval>) {
+    fun write(entry: File, intervals: List<AdSkipInterval>) = writeClassified(entry, intervals.map { it.toClassifiedAdInterval() })
+
+    fun writeClassified(entry: File, intervals: List<ClassifiedAdInterval>) {
         val directory = requireNotNull(entry.parentFile)
         directory.mkdirs()
         val staging = File.createTempFile("intervals", ".tmp", directory)
         try {
             DataOutputStream(staging.outputStream().buffered()).use { output ->
+                output.writeInt(MAGIC)
+                output.writeInt(FORMAT_VERSION)
                 output.writeInt(intervals.size)
                 for (interval in intervals) {
                     output.writeLong(interval.startMs)
                     output.writeLong(interval.endMs)
                     output.writeBoolean(interval.hasReturnCue)
+                    output.writeByte(interval.provenance.ordinal)
+                    output.writeByte(interval.playbackAction.ordinal)
+                    output.writeDouble(interval.confidence)
+                    output.writeDouble(interval.timingConfidence)
                 }
             }
             if (!staging.renameTo(entry)) {

@@ -49,11 +49,6 @@ data class EpisodeAdContext(
 private const val MIN_CONFIDENCE = 0.7
 private const val RETURN_CUE_CONFIDENCE = 0.85
 private const val MAX_AD_DURATION_MS = 300_000L
-private const val TARGET_UTTERANCE_MS = 8_000L
-private const val MIN_PAUSE_SPLIT_UTTERANCE_MS = 2_000L
-private const val PAUSE_SPLIT_GAP_MS = 700L
-private const val SENTENCE_SPLIT_UTTERANCE_MS = 5_000L
-private const val MAX_UTTERANCE_WORDS = 40
 internal const val LLM_CHUNK_SIZE = 480
 internal const val LLM_CHUNK_OVERLAP = 15
 private const val MAX_CHUNK_CHARS = 42_000
@@ -91,55 +86,7 @@ internal fun parseAndValidateResponse(
 internal fun groupUtterances(
     segments: List<AdSpeechSegment>,
     silenceRangesMs: List<LongRange> = emptyList(),
-): List<NumberedUtterance> {
-    if (segments.isEmpty()) return emptyList()
-    val validSilences = silenceRangesMs.filter { it.last - it.first >= PAUSE_SPLIT_GAP_MS }.sortedBy { it.first }
-    val utterances = mutableListOf<NumberedUtterance>()
-    var startMs = segments.first().startMs
-    var endMs = segments.first().endMs
-    val words = mutableListOf<String>()
-    var index = 0
-    for (segment in segments) {
-        val text = segment.text.trim()
-        if (text.isEmpty()) continue
-        if (words.isNotEmpty()) {
-            val elapsedMs = segment.startMs - startMs
-            val gapMs = segment.startMs - endMs
-            val hasSilenceGap = gapMs >= PAUSE_SPLIT_GAP_MS ||
-                (validSilences.isNotEmpty() && hasSilenceBetween(validSilences, endMs, segment.startMs))
-            val endsSentence = words.last().let { it.endsWith('.') || it.endsWith('?') || it.endsWith('!') }
-            val finalize = elapsedMs >= TARGET_UTTERANCE_MS ||
-                words.size >= MAX_UTTERANCE_WORDS ||
-                (hasSilenceGap && elapsedMs >= MIN_PAUSE_SPLIT_UTTERANCE_MS) ||
-                (endsSentence && elapsedMs >= SENTENCE_SPLIT_UTTERANCE_MS)
-            if (finalize) {
-                utterances += NumberedUtterance(index++, startMs, endMs, words.joinToString(" "))
-                startMs = segment.startMs
-                endMs = segment.endMs
-                words.clear()
-            }
-        } else {
-            startMs = segment.startMs
-            endMs = segment.endMs
-        }
-        words += text
-        endMs = maxOf(endMs, segment.endMs)
-    }
-    if (words.isNotEmpty()) {
-        utterances += NumberedUtterance(index, startMs, endMs, words.joinToString(" "))
-    }
-    return utterances
-}
-
-private fun hasSilenceBetween(sortedSilences: List<LongRange>, prevEndMs: Long, nextStartMs: Long): Boolean {
-    var low = 0
-    var high = sortedSilences.size
-    while (low < high) {
-        val mid = (low + high) ushr 1
-        if (sortedSilences[mid].last < prevEndMs) low = mid + 1 else high = mid
-    }
-    return low < sortedSilences.size && sortedSilences[low].first <= nextStartMs
-}
+): List<NumberedUtterance> = AdUtteranceBuilder.build(segments, silenceRangesMs)
 
 /**
  * Splits utterances into large context-friendly chunks (up to ~60 minutes / 480 utterances or
