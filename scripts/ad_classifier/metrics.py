@@ -75,7 +75,7 @@ def evaluate(records: list[dict[str, Any]], predictions: dict[str, list[dict[str
         if not values: return None
         values = sorted(values); return values[min(len(values)-1, round((len(values)-1)*p))]
     result = {"paid_ad_seconds_recovered": recovered / 1000,
-            "editorial_seconds_lost_per_listening_hour": lost / max(listening_ms, 1) * 3_600_000,
+            "editorial_seconds_lost_per_listening_hour": lost / max(listening_ms, 1) * 3_600,
             "ad_second_recall": recovered / total_paid if total_paid else None,
             "break_precision": recovered / pred_seconds if pred_seconds else None,
             "mean_break_iou": statistics.mean(break_ious) if break_ious else None,
