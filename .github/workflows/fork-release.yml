@@ -102,8 +102,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: steps.release.outputs.skip != 'true'
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: 'false'
       - uses: gradle/actions/setup-gradle@v4
         if: steps.release.outputs.skip != 'true'
 
