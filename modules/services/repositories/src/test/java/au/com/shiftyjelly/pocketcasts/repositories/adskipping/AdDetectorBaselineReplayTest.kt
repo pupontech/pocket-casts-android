@@ -8,19 +8,25 @@ import org.junit.Test
 class AdDetectorBaselineReplayTest {
     @Test
     fun `replays supplied JSONL corpus or synthetic baseline`() {
-        val inputPath = System.getProperty("adskip.replay.input")
+        val inputPath = System.getenv("ADSKIP_REPLAY_INPUT") ?: System.getProperty("adskip.replay.input")
         val input = inputPath?.let(::File)?.takeIf(File::isFile)?.readLines()?.filter(String::isNotBlank)
-        val predictions = if (input.isNullOrEmpty()) {
+        val rows = if (input.isNullOrEmpty()) {
             listOf(
-                listOf(
-                    AdSpeechSegment(10_000, 12_000, "This episode is sponsored by Acme."),
-                    AdSpeechSegment(12_000, 15_000, "Use the code PODCAST for 20% off."),
-                    AdSpeechSegment(15_000, 17_000, "And now, back to the show."),
-                ) to emptyList<LongRange>(),
+                Triple(
+                    "synthetic-ep-1" to "synthetic-sha",
+                    listOf(
+                        AdSpeechSegment(10_000, 12_000, "This episode is sponsored by Acme."),
+                        AdSpeechSegment(12_000, 15_000, "Use the code PODCAST for 20% off."),
+                        AdSpeechSegment(15_000, 17_000, "And now, back to the show."),
+                    ),
+                    emptyList<LongRange>(),
+                ),
             )
         } else {
             input.map { line ->
                 val record = requireNotNull(jsonAdapter.fromJson(line))
+                val episodeId = record["episode_id"] as? String ?: ""
+                val audioSha = record["audio_sha256"] as? String ?: ""
                 val segments = record["segments"] as List<*>
                 val parsedSegments = segments.map {
                     val segment = it as Map<*, *>
@@ -34,17 +40,22 @@ class AdDetectorBaselineReplayTest {
                     val range = rawRange as List<*>
                     (range[0] as Number).toLong()..(range[1] as Number).toLong()
                 } ?: emptyList()
-                parsedSegments to silences
+                Triple(episodeId to audioSha, parsedSegments, silences)
             }
         }
-        val result = predictions.map { (segments, silences) -> AdDetector.detect(segments, silences) }
+        val result = rows.map { (ids, segments, silences) ->
+            ids to AdDetector.detect(segments, silences)
+        }
         assertTrue(result.isNotEmpty())
-        System.getProperty("adskip.replay.output")?.let { path ->
+        val outputPath = System.getenv("ADSKIP_REPLAY_OUTPUT") ?: System.getProperty("adskip.replay.output")
+        outputPath?.let { path ->
             File(path).apply { parentFile?.mkdirs() }.writeText(
-                result.joinToString("\n") { intervals ->
+                result.joinToString("\n") { (ids, intervals) ->
                     jsonAdapter.toJson(
                         mapOf(
-                            "predictions" to intervals.map { interval ->
+                            "episode_id" to ids.first,
+                            "audio_sha256" to ids.second,
+                            "intervals" to intervals.map { interval ->
                                 mapOf(
                                     "start_ms" to interval.startMs,
                                     "end_ms" to interval.endMs,
