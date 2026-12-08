@@ -21,6 +21,16 @@ class AdSkipPreferencesTest {
     }
 
     @Test
+    fun `legacy suggest mode resolves to auto and off is preserved`() {
+        backing.edit().putString("podcast_mode_podcast-1", "SUGGEST").apply()
+        assertEquals(PodcastAdSkipMode.AUTO, preferences.getPodcastMode("podcast-1"))
+        assertEquals(PodcastAdSkipMode.AUTO, AdSkipPreferences(backing).getPodcastMode("podcast-1"))
+
+        preferences.setPodcastMode("podcast-1", PodcastAdSkipMode.OFF)
+        assertEquals(PodcastAdSkipMode.OFF, preferences.getPodcastMode("podcast-1"))
+    }
+
+    @Test
     fun `setting inherit removes the per podcast override`() {
         preferences.setPodcastMode("podcast-1", PodcastAdSkipMode.SUGGEST)
         preferences.setPodcastMode("podcast-1", PodcastAdSkipMode.INHERIT)

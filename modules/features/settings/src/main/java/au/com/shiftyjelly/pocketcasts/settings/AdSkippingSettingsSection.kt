@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -28,6 +27,8 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechMod
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmProvider
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
@@ -45,8 +46,6 @@ internal fun AdSkippingSettingsSection(
 ) {
     val isAdSkipEnabled by FeatureFlag.isEnabledFlow(Feature.LOCAL_DOWNLOAD_AD_SKIP)
         .collectAsStateWithLifecycle(initialValue = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP))
-    val isAutoSkipEnabled by FeatureFlag.isEnabledFlow(Feature.LOCAL_AD_AUTO_SKIP)
-        .collectAsStateWithLifecycle(initialValue = FeatureFlag.isEnabled(Feature.LOCAL_AD_AUTO_SKIP))
     val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
     val adSkipPrefsVersion by adSkipPreferences.changes.collectAsStateWithLifecycle()
     val llmConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getLlmConfig() }
@@ -64,23 +63,27 @@ internal fun AdSkippingSettingsSection(
                 FeatureFlag.setEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP, enabled)
                 if (enabled) {
                     applicationScope.launch {
-                        englishAdSpeechModel.ensureInstalled()
+                        if (!SponsorSkipperAudio.enabled) {
+                            englishAdSpeechModel.ensureInstalled()
+                        }
                         playbackManager.refreshAdSkipAnalysis()
                     }
                 } else {
                     DownloadedAudioTranscriber.releaseCachedModelAsync()
+                    SponsorSieveClassifier.releaseCachedModelAsync()
+                    SponsorSkipperAudio.releaseCachedModelAsync()
                     playbackManager.refreshAdSkipAnalysis()
                 }
             },
         )
-        LocalAdAutoSkipRow(
-            saved = isAutoSkipEnabled,
-            enabled = isAdSkipEnabled,
-            onSave = { enabled ->
-                FeatureFlag.setEnabled(Feature.LOCAL_AD_AUTO_SKIP, enabled)
-                playbackManager.refreshAdSkipAnalysis()
-            },
-        )
+        if (SponsorSkipperAudio.enabled) {
+            SettingRow(
+                primaryText = stringResource(LR.string.ad_skip_source_sponsorskipper),
+                secondaryText = stringResource(LR.string.settings_sponsorskipper_summary),
+                indent = false,
+            )
+            return@Column
+        }
         SettingRadioDialogRow(
             primaryText = stringResource(LR.string.settings_local_ad_skip_model_preset_title),
             secondaryText = asrModelPreset.displayName,
@@ -108,6 +111,26 @@ internal fun AdSkippingSettingsSection(
                 }
             },
         )
+        if (SponsorSieveClassifier.enabled) {
+            SettingRow(
+                primaryText = stringResource(
+                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
+                        LR.string.ad_skip_source_sponsorsieve_d1080
+                    } else {
+                        LR.string.ad_skip_source_sponsorsieve
+                    },
+                ),
+                secondaryText = stringResource(
+                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
+                        LR.string.settings_sponsorsieve_d1080_summary
+                    } else {
+                        LR.string.settings_sponsorsieve_summary
+                    },
+                ),
+                indent = false,
+            )
+            return@Column
+        }
         if (isAdSkipEnabled) {
             LlmEnabledRow(
                 saved = llmConfig.enabled,
@@ -138,21 +161,6 @@ private fun LocalAdSkippingRow(
     secondaryText = stringResource(LR.string.settings_local_ad_skip_summary),
     toggle = SettingRowToggle.Switch(checked = saved),
     modifier = Modifier.toggleable(value = saved, role = Role.Switch) { onSave(!saved) },
-    indent = false,
-)
-
-@Composable
-private fun LocalAdAutoSkipRow(
-    saved: Boolean,
-    enabled: Boolean,
-    onSave: (Boolean) -> Unit,
-) = SettingRow(
-    primaryText = stringResource(LR.string.settings_local_ad_auto_skip_title),
-    secondaryText = stringResource(LR.string.settings_local_ad_auto_skip_summary),
-    toggle = SettingRowToggle.Switch(checked = saved, enabled = enabled),
-    modifier = Modifier
-        .toggleable(value = saved, enabled = enabled, role = Role.Switch) { onSave(!saved) }
-        .alpha(if (enabled) 1f else 0.5f),
     indent = false,
 )
 

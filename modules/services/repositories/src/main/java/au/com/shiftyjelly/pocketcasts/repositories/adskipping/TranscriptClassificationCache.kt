@@ -1,6 +1,7 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -18,9 +19,19 @@ import okio.HashingSink
 import okio.blackholeSink
 import okio.buffer
 
-internal fun classifierIdentity(config: LlmConfig): String = if (config.isConfigured) "${config.provider.name}\u0000${config.resolvedBaseUrl}\u0000${config.resolvedModel}" else "local"
+internal fun classifierIdentity(config: LlmConfig): String = when {
+    SponsorSieveClassifier.enabled -> SponsorSieveClassifier.VERSION
+    config.isConfigured -> "${config.provider.name}\u0000${config.resolvedBaseUrl}\u0000${config.resolvedModel}"
+    else -> "local"
+}
 
-internal fun transcriptCacheKey(episodeUuid: String, segments: List<AdSpeechSegment>, config: LlmConfig): String {
+internal fun transcriptCacheKey(
+    episodeUuid: String,
+    segments: List<AdSpeechSegment>,
+    config: LlmConfig,
+    chapterBoundariesMs: List<Long> = emptyList(),
+    excludedRangesMs: List<LongRange> = emptyList(),
+): String {
     val digest = HashingSink.sha256(blackholeSink())
     digest.buffer().use { output ->
         fun writeString(value: String) {
@@ -36,7 +47,26 @@ internal fun transcriptCacheKey(episodeUuid: String, segments: List<AdSpeechSegm
             writeString(segment.text)
         }
     }
-    return "transcript-v2-${digest.hash.hex()}"
+    val chapterContext = sponsorSieveCacheContext(chapterBoundariesMs, excludedRangesMs)
+    return "transcript-v2-${digest.hash.hex()}$chapterContext"
+}
+
+internal fun sponsorSieveCacheContext(chapterBoundariesMs: List<Long>, excludedRangesMs: List<LongRange>): String {
+    if (!SponsorSieveClassifier.enabled) return ""
+    val snapBoundaries = if (SponsorSieveClassifier.isDimensity1080Tuned) chapterBoundariesMs else emptyList()
+    if (snapBoundaries.isEmpty() && excludedRangesMs.isEmpty()) return ""
+
+    val digest = HashingSink.sha256(blackholeSink())
+    digest.buffer().use { output ->
+        output.writeInt(snapBoundaries.size)
+        snapBoundaries.forEach { output.writeLong(it) }
+        output.writeInt(excludedRangesMs.size)
+        excludedRangesMs.forEach {
+            output.writeLong(it.first)
+            output.writeLong(it.last)
+        }
+    }
+    return "-${digest.hash.hex()}"
 }
 
 internal class TranscriptClassificationCache(private val directory: File, private val maxEntries: Int) {

@@ -12,6 +12,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
@@ -20,6 +22,8 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import timber.log.Timber
 
 /**
@@ -52,6 +56,9 @@ class AdSkipScanWorker @AssistedInject constructor(
         if (!file.isFile || !file.canRead()) return Result.success()
 
         return try {
+            if (SponsorSieveClassifier.enabled && isUnderPowerOrThermalPressure()) {
+                return deferForPressure(episodeUuid)
+            }
             val episode = episodeManager.findEpisodeByUuid(episodeUuid)
             val podcastTitle = podcastUuid?.takeIf { it.isNotBlank() }?.let {
                 runCatching { podcastManager.findPodcastByUuid(it)?.title }.getOrNull()
@@ -77,29 +84,39 @@ class AdSkipScanWorker @AssistedInject constructor(
                 return Result.success()
             }
 
-            // Retry later if the speech model is mid-download/extract instead of dropping this episode.
-            val currentModelState = model.state.value
-            if (currentModelState is EnglishAdSpeechModel.State.Downloading ||
-                currentModelState is EnglishAdSpeechModel.State.Extracting
-            ) {
-                return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
+            if (!SponsorSkipperAudio.enabled) {
+                // Retry later if the speech model is still being prepared.
+                val currentModelState = model.state.value
+                if (currentModelState is EnglishAdSpeechModel.State.Downloading ||
+                    currentModelState is EnglishAdSpeechModel.State.Extracting
+                ) {
+                    return retryOrFinish()
+                }
+                if (!model.isInstalled()) return Result.success()
             }
-            if (!model.isInstalled()) return Result.success()
 
             if (isUnderPowerOrThermalPressure()) {
-                Timber.i("AdSkipScanWorker: deferring scan for %s due to power-saver/thermal pressure", episodeUuid)
-                return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
+                return deferForPressure(episodeUuid)
             }
 
             adSkipAnalysis.backgroundScan(file, episodeContext = episodeContext)
             Result.success()
         } catch (error: CancellationException) {
-            throw error
+            if (!currentCoroutineContext().isActive) throw error
+            Timber.i("AdSkipScanWorker: background scan yielded for %s; rescheduling", episodeUuid)
+            retryOrFinish()
         } catch (error: Exception) {
             Timber.w(error, "AdSkipScanWorker: scan failed for %s", episodeUuid)
             Result.success()
         }
     }
+
+    private fun deferForPressure(episodeUuid: String): Result {
+        Timber.i("AdSkipScanWorker: deferring scan for %s due to power-saver/thermal pressure", episodeUuid)
+        return retryOrFinish()
+    }
+
+    private fun retryOrFinish(): Result = if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
 
     private fun isUnderPowerOrThermalPressure(): Boolean {
         val powerManager = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.localization.R
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
@@ -57,11 +58,12 @@ class BetaFeaturesViewModel @Inject constructor(
 
     fun setFeatureEnabled(feature: Feature, enabled: Boolean) {
         FeatureFlag.setEnabled(feature, enabled)
-        if (feature == Feature.LOCAL_AD_AUTO_SKIP) playbackManager.refreshAdSkipAnalysis()
         if (feature == Feature.LOCAL_DOWNLOAD_AD_SKIP) {
             if (enabled) {
                 applicationScope.launch {
-                    englishAdSpeechModel.ensureInstalled()
+                    if (!SponsorSkipperAudio.enabled) {
+                        englishAdSpeechModel.ensureInstalled()
+                    }
                     playbackManager.refreshAdSkipAnalysis()
                 }
             } else {
