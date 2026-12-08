@@ -686,7 +686,7 @@ class AdSkipAnalysis @Inject constructor(
         } else {
             val modelDir = model.directory()
             val persistTranscript: (DownloadedAudioTranscriber.TranscriptionResult) -> Unit = { fresh ->
-                runCatching {
+                val _ = runCatching {
                     AsrTranscriptCache.write(asrCacheEntry, fresh)
                     AdSkipCache.prune(asrCacheDirectory(), MAX_ASR_CACHE_ENTRIES)
                 }
@@ -881,7 +881,7 @@ class AdSkipAnalysis @Inject constructor(
     }
 
     private fun touchCacheEntry(entry: File) {
-        runCatching { entry.setLastModified(System.currentTimeMillis()) }
+        val _ = runCatching { entry.setLastModified(System.currentTimeMillis()) }
     }
 
     private fun isUnderPowerOrThermalPressure(): Boolean {

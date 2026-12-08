@@ -224,7 +224,7 @@ object DownloadedAudioTranscriber {
             return existing
         }
         if (existing != null && releaseCoordinator.activeRefCount() <= 1) {
-            runCatching { existing.recognizer.release() }
+            val _ = runCatching { existing.recognizer.release() }
         }
         val tokens = File(modelDir, EnglishAdSpeechModel.TOKENS_FILE).absolutePath
         val vadPath = File(modelDir, EnglishAdSpeechModel.SILERO_VAD_FILE).absolutePath
@@ -289,7 +289,7 @@ object DownloadedAudioTranscriber {
     fun releaseCachedModel() {
         releaseCoordinator.releaseNowIfIdle {
             synchronized(modelLock) {
-                runCatching { cachedEngine?.recognizer?.release() }
+                val _ = runCatching { cachedEngine?.recognizer?.release() }
                 cachedEngine = null
             }
         }
@@ -537,17 +537,17 @@ object DownloadedAudioTranscriber {
                     }
                 }.also { result ->
                     onTranscriptReady?.invoke(result)
-                    runCatching { checkpointSession?.deleteAll() }
+                    val _ = runCatching { checkpointSession?.deleteAll() }
                 }
             } finally {
                 for (vad in reusableVads) {
-                    runCatching { vad?.release() }
+                    val _ = runCatching { vad?.release() }
                 }
             }
         } finally {
             checkpointSession?.close()
             if (checkpointStore != null) {
-                runCatching { checkpointStore.pruneInactive() }
+                val _ = runCatching { checkpointStore.pruneInactive() }
             }
         }
     }
@@ -648,7 +648,7 @@ object DownloadedAudioTranscriber {
                         reportChunkProgress(chunk.index, decodedUs)
                     }
                     if (checkpointSession != null) {
-                        runCatching { checkpointSession.write(chunk, result) }
+                        val _ = runCatching { checkpointSession.write(chunk, result) }
                     }
                     segmentsByChunk[chunk.index] = result.segments
                     silenceByChunk[chunk.index] = result.silenceRangesMs
@@ -890,8 +890,8 @@ object DownloadedAudioTranscriber {
                 addClippedSilence(range, keepRangeMs, rmsSilenceRanges)
             }
         } finally {
-            runCatching { ownedVad?.release() }
-            runCatching { codec?.stop() }
+            val _ = runCatching { ownedVad?.release() }
+            val _ = runCatching { codec?.stop() }
             codec?.release()
             extractor.release()
         }
@@ -1060,8 +1060,8 @@ object DownloadedAudioTranscriber {
             speechBatcher.flush()
             silenceOutput += silenceDetector?.finish().orEmpty()
         } finally {
-            runCatching { vad?.release() }
-            runCatching { codec?.stop() }
+            val _ = runCatching { vad?.release() }
+            val _ = runCatching { codec?.stop() }
             codec?.release()
             extractor.release()
         }
@@ -1206,12 +1206,12 @@ object DownloadedAudioTranscriber {
     private inline fun <T> withThreadPriority(background: Boolean, block: () -> T): T {
         if (!background) return block()
         val previous = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
-        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        val _ = runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
         return try {
             block()
         } finally {
             if (previous != null) {
-                runCatching { Process.setThreadPriority(previous) }
+                val _ = runCatching { Process.setThreadPriority(previous) }
             }
         }
     }

@@ -90,7 +90,7 @@ internal class TranscriptClassificationCache(private val directory: File, privat
             }
             try {
                 val intervals = AdSkipCache.read(entry)?.also {
-                    runCatching { entry.setLastModified(System.currentTimeMillis()) }
+                    val _ = runCatching { entry.setLastModified(System.currentTimeMillis()) }
                 } ?: classify()?.also {
                     AdSkipCache.write(entry, it)
                     if (writeCount.incrementAndGet() % PRUNE_INTERVAL == 0) {

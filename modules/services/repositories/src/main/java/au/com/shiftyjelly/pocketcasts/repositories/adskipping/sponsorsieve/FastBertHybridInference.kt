@@ -257,13 +257,13 @@ internal class FastBertHybridInference(
         setInterOpNumThreads(1)
         setOptimizationLevel(optLevel)
         setMemoryPatternOptimization(true)
-        runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
-        runCatching { addConfigEntry("session.inter_op.allow_spinning", "0") }
+        val _ = runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
+        val _ = runCatching { addConfigEntry("session.inter_op.allow_spinning", "0") }
     }
 
     override fun close() {
-        runCatching { verifierSession.close() }
-        runCatching { tinySession.close() }
+        val _ = runCatching { verifierSession.close() }
+        val _ = runCatching { tinySession.close() }
     }
 
     companion object {

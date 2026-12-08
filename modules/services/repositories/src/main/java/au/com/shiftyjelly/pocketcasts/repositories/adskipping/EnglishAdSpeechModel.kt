@@ -397,7 +397,7 @@ class EnglishAdSpeechModel @Inject constructor(
     }
 
     private fun cleanupLegacyVoskModel(root: File) {
-        runCatching {
+        val _ = runCatching {
             for (legacyDir in listOf(LEGACY_VOSK_DIRECTORY, LEGACY_GIGASPEECH_DIRECTORY)) {
                 File(root, legacyDir).deleteRecursively()
                 File(root, "$legacyDir.zip.part").delete()

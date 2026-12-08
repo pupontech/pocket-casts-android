@@ -295,7 +295,7 @@ internal class SponsorSieveInference(
             options.addConfigEntry("session.intra_op.allow_spinning", "0")
             options.addConfigEntry("session.inter_op.allow_spinning", "0")
             if (enableXnnpack) {
-                runCatching { options.addXnnpack(mapOf("intra_op_num_threads" to "2")) }
+                val _ = runCatching { options.addXnnpack(mapOf("intra_op_num_threads" to "2")) }
             }
             if (optimizedOutput != null) {
                 options.setOptimizedModelFilePath(optimizedOutput.absolutePath)

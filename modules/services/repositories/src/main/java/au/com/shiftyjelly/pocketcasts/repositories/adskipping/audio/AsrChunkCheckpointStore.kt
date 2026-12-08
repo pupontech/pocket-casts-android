@@ -147,7 +147,7 @@ internal class AsrChunkCheckpointStore(
                     target.delete()
                     staging.renameTo(target)
                 }
-                runCatching { sessionDir.setLastModified(System.currentTimeMillis()) }
+                val _ = runCatching { sessionDir.setLastModified(System.currentTimeMillis()) }
             } finally {
                 staging.delete()
             }
@@ -174,7 +174,7 @@ internal class AsrChunkCheckpointStore(
         }
         val dir = File(rootDir, id)
         if (dir.isDirectory) {
-            runCatching { dir.setLastModified(System.currentTimeMillis()) }
+            val _ = runCatching { dir.setLastModified(System.currentTimeMillis()) }
         }
         return Session(id, dir)
     }

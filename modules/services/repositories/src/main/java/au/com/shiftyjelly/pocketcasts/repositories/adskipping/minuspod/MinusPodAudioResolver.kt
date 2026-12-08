@@ -455,10 +455,10 @@ class MinusPodAudioResolver internal constructor(
         private fun newSafeDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
             isExpandEntityReferences = false
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            val _ = runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            val _ = runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            val _ = runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            val _ = runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         }.newDocumentBuilder()
 
         private fun firstChildElement(parent: Element, tagName: String): Element? {

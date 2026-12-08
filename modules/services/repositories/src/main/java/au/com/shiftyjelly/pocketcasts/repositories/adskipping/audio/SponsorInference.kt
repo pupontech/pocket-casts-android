@@ -31,7 +31,7 @@ internal class SponsorInference(
         setInterOpNumThreads(1)
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         setMemoryPatternOptimization(true)
-        runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
+        val _ = runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
     }
     private val encoder = try {
         environment.createSession(File(directory, "sensevoice_encoder.onnx").absolutePath, options)

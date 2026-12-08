@@ -113,7 +113,7 @@ internal object SponsorAudioDecoder {
             return total
         } finally {
             codec?.let {
-                runCatching { it.stop() }
+                val _ = runCatching { it.stop() }
                 it.release()
             }
             extractor.release()

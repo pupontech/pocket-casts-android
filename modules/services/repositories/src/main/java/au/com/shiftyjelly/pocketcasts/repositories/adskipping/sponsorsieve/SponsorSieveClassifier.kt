@@ -301,7 +301,7 @@ internal fun File.matchesCacheMarker(expected: String): Boolean = isFile &&
     runCatching { readText() == expected }.getOrDefault(false)
 
 internal fun File.writeCacheMarker(contents: String) {
-    runCatching {
+    val _ = runCatching {
         val staged = File.createTempFile("sponsorsieve-marker-", ".part", parentFile)
         try {
             staged.writeText(contents)
