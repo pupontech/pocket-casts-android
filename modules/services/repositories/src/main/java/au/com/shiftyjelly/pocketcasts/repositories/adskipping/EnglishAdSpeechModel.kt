@@ -2,6 +2,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
 import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
 import au.com.shiftyjelly.pocketcasts.servers.di.Raw
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.BufferedInputStream
@@ -106,6 +107,10 @@ class EnglishAdSpeechModel @Inject constructor(
     }
 
     private fun refreshInstallState(preset: AsrModelPreset) {
+        if (SponsorSkipperAudio.enabled) {
+            _state.value = State.Installed
+            return
+        }
         val target = File(context.noBackupFilesDir, preset.directoryName)
         _state.value = if (isInstalledDir(target, preset)) State.Installed else State.NotDownloaded
     }
@@ -120,6 +125,7 @@ class EnglishAdSpeechModel @Inject constructor(
 
     /** Checks installation on IO without triggering a download. */
     suspend fun isInstalled(): Boolean = withContext(Dispatchers.IO) {
+        if (SponsorSkipperAudio.enabled) return@withContext true
         val preset = activePreset
         val installed = isInstalledDir(File(context.noBackupFilesDir, preset.directoryName), preset)
         if (installed) {
@@ -131,6 +137,7 @@ class EnglishAdSpeechModel @Inject constructor(
     /** Returns the installed model directory, downloading and validating files if needed. */
     suspend fun directory(): File = installMutex.withLock {
         withContext(Dispatchers.IO) {
+            if (SponsorSkipperAudio.enabled) return@withContext SponsorSkipperAudio.modelDirectory(context)
             val preset = activePreset
             val artifacts = artifactsFor(preset)
             val totalExpectedBytes = artifacts.sumOf { it.expectedSize }

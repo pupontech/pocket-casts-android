@@ -1,0 +1,124 @@
+import java.security.MessageDigest
+
+// Isolated opt-in model bundling, SHA-256 verification, and consumer R8 rules for local ad skipping.
+// Kept out of modules/services/repositories/build.gradle.kts so upstream merges stay thin.
+def sponsorSkipperEnabled = providers.gradleProperty("sponsorSkipperV11").orNull == "true"
+def sponsorSieveEnabled = providers.gradleProperty("sponsorSieveInt8").orNull == "true"
+def sponsorSieveD1080Enabled = providers.gradleProperty("sponsorSieveD1080").orNull == "true"
+def enabledCount = [sponsorSkipperEnabled, sponsorSieveEnabled, sponsorSieveD1080Enabled].count { it }
+if (enabledCount > 1) {
+    throw new GradleException(
+        "Enable at most one of -PsponsorSkipperV11=true, -PsponsorSieveInt8=true, or -PsponsorSieveD1080=true."
+    )
+}
+
+def sponsorSkipperAssets = layout.buildDirectory.dir("generated/sponsorskipper-assets")
+def sponsorSieveAssets = layout.buildDirectory.dir("generated/sponsorsieve-assets")
+def sponsorSieveD1080Assets = layout.buildDirectory.dir("generated/sponsorsieve-d1080-assets")
+
+tasks.withType(Test).configureEach {
+    systemProperty("sponsorskipper.modelDir", sponsorSkipperAssets.get().dir("sponsorskipper-v1.1").asFile.absolutePath)
+    systemProperty("sponsorsieve.modelDir", sponsorSieveAssets.get().dir("sponsorsieve-int8").asFile.absolutePath)
+    systemProperty("sponsorsieve.d1080ModelDir", sponsorSieveD1080Assets.get().dir("sponsorsieve-d1080-7l").asFile.absolutePath)
+}
+
+android {
+    buildFeatures {
+        buildConfig = true
+    }
+    defaultConfig {
+        consumerProguardFiles("consumer-rules-ad-skipping.pro")
+        buildConfigField("boolean", "SPONSOR_SKIPPER_V1_1", sponsorSkipperEnabled.toString())
+        buildConfigField("boolean", "SPONSOR_SIEVE_INT8", sponsorSieveEnabled.toString())
+        buildConfigField("boolean", "SPONSOR_SIEVE_D1080", sponsorSieveD1080Enabled.toString())
+    }
+    if (sponsorSkipperEnabled) {
+        sourceSets.getByName("main").assets.srcDir(sponsorSkipperAssets.get().asFile)
+    }
+    if (sponsorSieveEnabled) {
+        sourceSets.getByName("main").assets.srcDir(sponsorSieveAssets.get().asFile)
+    }
+    if (sponsorSieveD1080Enabled) {
+        sourceSets.getByName("main").assets.srcDir(sponsorSieveD1080Assets.get().asFile)
+    }
+}
+
+abstract class VerifyModelFilesTask extends DefaultTask {
+    @InputDirectory
+    abstract DirectoryProperty getModelDirectory()
+
+    @Input
+    abstract MapProperty<String, String> getExpectedHashes()
+
+    @Input
+    abstract Property<String> getMissingMessage()
+
+    @Input
+    abstract Property<String> getLabel()
+
+    @TaskAction
+    void verify() {
+        def dir = modelDirectory.get().asFile
+        expectedHashes.get().each { name, expected ->
+            def file = new File(dir, name)
+            if (!file.isFile()) {
+                throw new GradleException(missingMessage.get())
+            }
+            def digest = MessageDigest.getInstance("SHA-256")
+            file.withInputStream { input ->
+                def buffer = new byte[1024 * 1024]
+                int read
+                while ((read = input.read(buffer)) >= 0) {
+                    digest.update(buffer, 0, read)
+                }
+            }
+            def actual = digest.digest().collect { String.format("%02x", it) }.join("")
+            if (actual != expected) {
+                throw new GradleException("${label.get()} checksum mismatch: $name")
+            }
+        }
+    }
+}
+
+if (sponsorSkipperEnabled) {
+    def verifyModels = tasks.register("verifySponsorSkipperModels", VerifyModelFilesTask) {
+        modelDirectory.set(sponsorSkipperAssets.map { it.dir("sponsorskipper-v1.1") })
+        expectedHashes.set([
+            "sensevoice_encoder.onnx": "c9e6e4eee9361bc2c1c03cd583c47e1380f4a17307ff7cb59f68a2c2f802b339",
+            "sponsor_head.onnx": "84e585a8db24ff0dd588b953c66d3312619a9d9f54b1c6307ba0505854aa924f",
+            "sensevoice_cmvn.json": "206ceba4aea86c3be877cb970350007146bc0e7b034fc6bdd77b7815e746e6ab",
+            "sponsor_head_meta.json": "a4b90fd277534b158f1e0a41f570e3d7ad9ffdd6e9d7a4e5d7ace190cb2548b9",
+        ])
+        missingMessage.set("Run python scripts/sponsorskipper/prepare_models.py first")
+        label.set("SponsorSkipperNet")
+    }
+    tasks.named("preBuild").configure { dependsOn(verifyModels) }
+}
+
+if (sponsorSieveEnabled) {
+    def verifySieveModels = tasks.register("verifySponsorSieveModels", VerifyModelFilesTask) {
+        modelDirectory.set(sponsorSieveAssets.map { it.dir("sponsorsieve-int8") })
+        expectedHashes.set([
+            "model_int8.onnx": "521f995d537798f5db05648414453e2c94aca9118c1c288712dfec9d94f59956",
+            "tokenizer.json": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30",
+            "config.json": "49f624f2fa1ce8a713268d0ab5deba2d720ca5abc031446ced0e370b0cd45f78",
+        ])
+        missingMessage.set("Run python scripts/sponsorsieve/prepare_models.py first")
+        label.set("SponsorSieve")
+    }
+    tasks.named("preBuild").configure { dependsOn(verifySieveModels) }
+}
+
+if (sponsorSieveD1080Enabled) {
+    def verifySieveD1080Models = tasks.register("verifySponsorSieveD1080Models", VerifyModelFilesTask) {
+        modelDirectory.set(sponsorSieveD1080Assets.map { it.dir("sponsorsieve-d1080-7l") })
+        expectedHashes.set([
+            "model_int8.onnx": "4d9e40c4e3378fc6dfd82deab4d1c393e946867bc7e34ebb9d5d73aaf3d4b986",
+            "tokenizer.json": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30",
+            "config.json": "919f06a5424f6a5aaef587155f71333a2accd4f7ae6ac57f0c4971ff7a08688a",
+        ])
+        missingMessage.set("Run python scripts/sponsorsieve/prepare_models.py --variant d1080 --source-dir <dir> first")
+        label.set("SponsorSieve D1080")
+    }
+    tasks.named("preBuild").configure { dependsOn(verifySieveD1080Models) }
+}

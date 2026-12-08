@@ -103,7 +103,8 @@ class AdSkipPreferences(
 
     fun getPodcastMode(podcastUuid: String): PodcastAdSkipMode {
         val raw = preferences.getString(podcastModeKey(podcastUuid), null) ?: return PodcastAdSkipMode.INHERIT
-        return PodcastAdSkipMode.entries.firstOrNull { it.name == raw } ?: PodcastAdSkipMode.INHERIT
+        val mode = PodcastAdSkipMode.entries.firstOrNull { it.name == raw } ?: PodcastAdSkipMode.INHERIT
+        return if (mode == PodcastAdSkipMode.SUGGEST) PodcastAdSkipMode.AUTO else mode
     }
 
     fun setPodcastMode(podcastUuid: String, mode: PodcastAdSkipMode) {

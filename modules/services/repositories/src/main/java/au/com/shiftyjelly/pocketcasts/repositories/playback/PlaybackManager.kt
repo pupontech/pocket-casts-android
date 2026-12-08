@@ -289,7 +289,7 @@ open class PlaybackManager @Inject constructor(
                 override fun reapplyChapters(chapters: Chapters) = onChaptersAvailable(chapters)
                 override suspend fun seekPastAd(positionMs: Int) {
                     cancelPendingChapterSeek()
-                    seekToTimeMsInternal(positionMs)
+                    seekToTimeMsInternal(positionMs, isAdSkipSeek = true)
                 }
             },
         )
@@ -1237,8 +1237,8 @@ open class PlaybackManager @Inject constructor(
         seekToTimeMsInternal(duration.inWholeMilliseconds.toInt())
     }
 
-    private suspend fun seekToTimeMsInternal(positionMs: Int) {
-        LogBuffer.i(LogBuffer.TAG_PLAYBACK, "PlaybackService seekToTimeMsInternal %.3f ", positionMs.toDouble() / 1000.0)
+    private suspend fun seekToTimeMsInternal(positionMs: Int, isAdSkipSeek: Boolean = false) {
+        LogBuffer.i(LogBuffer.TAG_PLAYBACK, "PlaybackService seekToTimeMsInternal %.3f ", positionMs / 1000.0)
         val episode = getCurrentEpisode()
         if (episode != null) {
             episode.playedUpToMs = positionMs
@@ -1248,15 +1248,19 @@ open class PlaybackManager @Inject constructor(
             // if the player is sleeping still update the episode progress so the mini player progress still changes
             updateCurrentPositionInDatabase()
         } else {
-            // as soon as the user drops the seek progress bar position make sure it has the new playback position, useful for the media session seeking
+            // Publish the target immediately for the UI and media session.
+            val changeFrom = if (isAdSkipSeek) LastChangeFrom.OnAdSkipSeeking else LastChangeFrom.OnUserSeeking
             withContext(Dispatchers.Main) {
                 playbackStateRelay.blockingFirst().let { playbackState ->
-                    playbackStateRelay.accept(playbackState.copy(positionMs = positionMs, lastChangeFrom = LastChangeFrom.OnUserSeeking.value))
+                    val updated = playbackState.copy(positionMs = positionMs, lastChangeFrom = changeFrom.value)
+                    playbackStateRelay.accept(updated)
                 }
             }
 
             player?.seekToTimeMs(positionMs)
-            adSkipController.onPositionUpdated(episode, positionMs, allowAutoSkip = false)
+            if (!isAdSkipSeek) {
+                adSkipController.onPositionUpdated(episode, positionMs, allowAutoSkip = false)
+            }
         }
 
         withContext(Dispatchers.Main) {
@@ -3203,6 +3207,7 @@ open class PlaybackManager @Inject constructor(
 
     enum class LastChangeFrom(val value: String) {
         OnInit("Init"),
+        OnAdSkipSeeking("onAdSkipSeeking"),
         OnBufferingStateChanged("onBufferingStateChanged"),
         OnChapterSelectionToggled("onChapterSelectionToggled"),
         OnChapterIndicesUpdated("onChapterIndicesUpdated"),

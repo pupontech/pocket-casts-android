@@ -12,6 +12,8 @@ android {
     }
 }
 
+apply(from = "ad-skipping-models.gradle")
+
 dependencies {
     ksp(libs.dagger.hilt.compiler)
     ksp(libs.hilt.compiler)
@@ -67,6 +69,7 @@ dependencies {
     implementation(libs.rx2.android)
     implementation(libs.rx2.kotlin)
     implementation(libs.timber)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation(libs.sherpa.onnx.android) {
         artifact {
             type = "aar"
@@ -85,6 +88,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.turbine)
     testImplementation(libs.work.test)
+    testImplementation("org.json:json:20240303")
+    testRuntimeOnly("com.microsoft.onnxruntime:onnxruntime:1.23.2")
 
     testImplementation(projects.modules.services.sharedtest)
     testImplementation(projects.modules.services.analytics.testing)

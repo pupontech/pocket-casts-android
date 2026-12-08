@@ -39,6 +39,8 @@ enum class AdSkipScanSource {
     TRANSCRIPT,
     PARAKEET,
     ZIPFORMER,
+    SPONSOR_SKIPPER,
+    SPONSOR_SIEVE,
     STREAM,
 }
 

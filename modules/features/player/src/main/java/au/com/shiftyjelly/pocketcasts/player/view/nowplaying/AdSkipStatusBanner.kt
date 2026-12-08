@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.distinctUntilChanged
 import androidx.lifecycle.map
 import au.com.shiftyjelly.pocketcasts.compose.PlayerColors
 import au.com.shiftyjelly.pocketcasts.compose.components.TextH40
@@ -23,6 +24,7 @@ import au.com.shiftyjelly.pocketcasts.player.viewmodel.PlayerViewModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanSource
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.utils.toHhMmSs
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.milliseconds
@@ -61,13 +63,16 @@ internal fun AdSkipBannerHost(
     val timeContext = if (needsTimeContext) {
         val observed by remember(listDataLive, needsLivePosition) {
             listDataLive.map {
+                val header = it.podcastHeader
+                val adjustTime = header.adjustRemainingTimeDuration
+                val showCountdown = needsLivePosition && adjustTime
                 AdSkipTimeContext(
-                    positionMs = if (needsLivePosition) it.podcastHeader.positionMs.toLong() else 0L,
-                    playbackSpeed = it.podcastHeader.playbackEffects.playbackSpeed,
-                    adjustRemainingTimeDuration = it.podcastHeader.adjustRemainingTimeDuration,
-                    chapters = if (needsLivePosition) it.podcastHeader.chapters else Chapters(),
+                    positionMs = if (showCountdown) header.positionMs.toLong() else 0L,
+                    playbackSpeed = if (adjustTime) header.playbackEffects.playbackSpeed else 1.0,
+                    adjustRemainingTimeDuration = adjustTime,
+                    chapters = if (showCountdown) header.chapters else Chapters(),
                 )
-            }
+            }.distinctUntilChanged()
         }.observeAsState(AdSkipTimeContext())
         observed
     } else {
@@ -251,9 +256,23 @@ internal fun AdSkipStatusBanner(
             }
             val sourceLabel = when (status.scanSource) {
                 AdSkipScanSource.NONE -> null
+
                 AdSkipScanSource.TRANSCRIPT -> stringResource(LR.string.ad_skip_source_transcript)
+
                 AdSkipScanSource.PARAKEET -> stringResource(LR.string.ad_skip_source_parakeet)
+
                 AdSkipScanSource.ZIPFORMER -> stringResource(LR.string.ad_skip_source_zipformer)
+
+                AdSkipScanSource.SPONSOR_SKIPPER -> stringResource(LR.string.ad_skip_source_sponsorskipper)
+
+                AdSkipScanSource.SPONSOR_SIEVE -> stringResource(
+                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
+                        LR.string.ad_skip_source_sponsorsieve_d1080
+                    } else {
+                        LR.string.ad_skip_source_sponsorsieve
+                    },
+                )
+
                 AdSkipScanSource.STREAM -> stringResource(LR.string.ad_skip_source_stream)
             }
             AdSkipStatusLabel(

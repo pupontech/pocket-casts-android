@@ -26,8 +26,6 @@
     <string name="settings_ad_skipping_header">Ad skipping</string>
     <string name="settings_local_ad_skip_title">Skip ads automatically</string>
     <string name="settings_local_ad_skip_summary">Skips sponsor chapters, scans transcripts on streams, and pre-scans downloaded English episodes on-device.</string>
-    <string name="settings_local_ad_auto_skip_title">Auto-skip detected ads</string>
-    <string name="settings_local_ad_auto_skip_summary">Jump past detected sponsor reads automatically with an Undo button. Turn off to only show a manual skip button.</string>
     <string name="settings_local_ad_skip_model_title">Speech recognition model</string>
     <string name="settings_local_ad_skip_model_preset_title">Speech model preset</string>
     <string name="settings_local_ad_skip_model_not_downloaded">Not downloaded (31 MB Zipformer + VAD). Tap to download.</string>
@@ -53,6 +51,11 @@
     <string name="podcast_settings_ad_skip_title">Ad skipping</string>
     <string name="podcast_settings_ad_skip_inherit">Use global default</string>
     <string name="podcast_settings_ad_skip_off">Off</string>
-    <string name="podcast_settings_ad_skip_suggest">Suggest only</string>
     <string name="podcast_settings_ad_skip_auto">Auto-skip</string>
+    <string name="ad_skip_source_sponsorskipper" translatable="false">SponsorSkipperNet v1.1</string>
+    <string name="settings_sponsorskipper_summary">Bundled offline audio detector (34.6 MiB). Analyzes downloaded episodes directly. Sponsor segments only; no transcription or API key required.</string>
+    <string name="ad_skip_source_sponsorsieve" translatable="false">SponsorSieve INT8</string>
+    <string name="settings_sponsorsieve_summary">Bundled offline transcript classifier (147 MiB). Uses episode transcripts when available, or local speech-to-text on downloaded episodes. No API key required.</string>
+    <string name="ad_skip_source_sponsorsieve_d1080" translatable="false">SponsorSieve D1080</string>
+    <string name="settings_sponsorsieve_d1080_summary">Bundled offline 7-layer block-attention distilled classifier (76 MiB), tuned for Dimensity 1080 with playhead-first streaming and silence/chapter snapping. No API key required.</string>
 </resources>

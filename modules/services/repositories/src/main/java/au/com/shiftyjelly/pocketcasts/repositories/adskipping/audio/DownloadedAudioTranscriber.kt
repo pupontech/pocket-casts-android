@@ -31,6 +31,7 @@ import kotlin.math.cos
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -383,6 +384,7 @@ object DownloadedAudioTranscriber {
      * When [playheadHint] is supplied, unclaimed chunks dynamically reorder if playback joins mid-scan.
      * When [checkpointStore] and [checkpointFingerprint] are supplied, completed chunks are persisted
      * atomically and reused on resume.
+     * When [shouldYield] returns true at a chunk boundary, the scan throws [CancellationException].
      */
     internal suspend fun transcribe(
         file: File,
@@ -395,10 +397,12 @@ object DownloadedAudioTranscriber {
         checkpointModelVersion: String = EnglishAdSpeechModel.MODEL_VERSION_ID,
         onTranscriptReady: ((TranscriptionResult) -> Unit)? = null,
         onProgress: (Int) -> Unit = {},
+        shouldYield: () -> Boolean = { false },
         onPartialSegments: (segments: List<AdSpeechSegment>, silenceRangesMs: List<LongRange>) -> Unit = { _, _ -> },
     ): TranscriptionResult = withContext(cpuDispatcher) {
         require(EnglishAdSpeechModel.isInstalledDir(modelDir)) { "Speech model directory is unavailable" }
         require(file.isFile && file.canRead()) { "Episode file is unavailable" }
+        if (shouldYield()) throw CancellationException("Audio transcription yielded")
 
         val durationUs = probeDurationUs(file)
         onTranscribeStarted()
@@ -426,6 +430,7 @@ object DownloadedAudioTranscriber {
                 onTranscriptReady = onTranscriptReady,
                 onProgress = onProgress,
                 onPartialSegments = onPartialSegments,
+                shouldYield = shouldYield,
             )
         } finally {
             onTranscribeFinished()
@@ -462,8 +467,18 @@ object DownloadedAudioTranscriber {
         onTranscriptReady: ((TranscriptionResult) -> Unit)?,
         onProgress: (Int) -> Unit,
         onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
+        shouldYield: () -> Boolean,
     ): TranscriptionResult {
         val chunks = buildChunks(durationUs)
+        val partialLock = Any()
+
+        fun dispatchPartial(
+            segments: List<AdSpeechSegment>,
+            silences: List<LongRange>,
+        ) {
+            synchronized(partialLock) { onPartialSegments(segments, silences) }
+        }
+
         // Background WorkManager scans use a single low-priority worker to spare battery & keep
         // decoder slots immediately available if playback starts on another episode.
         val workerCount = if (background) 1 else minOf(foregroundWorkerLimit, chunks.size)
@@ -488,8 +503,9 @@ object DownloadedAudioTranscriber {
                     workerCount = workerCount,
                     checkpointSession = checkpointSession,
                     onProgress = onProgress,
-                    onPartialSegments = onPartialSegments,
+                    onPartialSegments = ::dispatchPartial,
                     workerDispatcher = cpuDispatcher,
+                    shouldYield = shouldYield,
                 ) { workerIndex, chunk, onDecodedPrimaryUs ->
                     val vad = reusableVads[workerIndex] ?: createVad(engine.vadModelPath).also {
                         reusableVads[workerIndex] = it
@@ -508,6 +524,14 @@ object DownloadedAudioTranscriber {
                                 isLastChunk = chunk.index == chunks.lastIndex,
                                 sharedVad = vad,
                                 onDecodedPrimaryUs = onDecodedPrimaryUs,
+                                partialEmitter = ChunkPartialEmitter(
+                                    primaryStartUs = chunk.primaryStartUs,
+                                    shouldEmit = {
+                                        val hintMs = playheadHint.currentHintMs().coerceAtMost((durationUs - 1) / 1000L)
+                                        hintMs * 1000L in chunk.primaryStartUs until chunk.primaryEndUs
+                                    },
+                                    emit = ::dispatchPartial,
+                                ),
                             )
                         }
                     }
@@ -537,6 +561,7 @@ object DownloadedAudioTranscriber {
         onProgress: (Int) -> Unit = {},
         onPartialSegments: (List<AdSpeechSegment>, List<LongRange>) -> Unit = { _, _ -> },
         workerDispatcher: CoroutineDispatcher = cpuDispatcher,
+        shouldYield: () -> Boolean = { false },
         decodeChunk: suspend (workerIndex: Int, chunk: ChunkSpec, onDecodedPrimaryUs: (Long) -> Unit) -> ChunkResult,
     ): TranscriptionResult = coroutineScope {
         val emitLock = Mutex()
@@ -618,6 +643,7 @@ object DownloadedAudioTranscriber {
                 while (true) {
                     coroutineContext.ensureActive()
                     val chunk = scheduler.claimNext() ?: break
+                    if (shouldYield()) throw CancellationException("Audio transcription yielded")
                     val result = decodeChunk(workerIndex, chunk) { decodedUs ->
                         reportChunkProgress(chunk.index, decodedUs)
                     }
@@ -668,6 +694,38 @@ object DownloadedAudioTranscriber {
         return order
     }
 
+    internal class ChunkPartialEmitter(
+        primaryStartUs: Long,
+        private val shouldEmit: () -> Boolean,
+        private val emit: (List<AdSpeechSegment>, List<LongRange>) -> Unit,
+    ) {
+        private var nextEmitUs = primaryStartUs + PARTIAL_EMIT_INTERVAL_US
+        private var lastWordCount = 0
+
+        fun onDecoded(
+            positionUs: Long,
+            segments: List<AdSpeechSegment>,
+            vadSilences: List<LongRange>,
+            silenceDetector: SilenceDetector?,
+            keepRangeMs: LongRange,
+        ) {
+            if (positionUs < nextEmitUs || segments.size == lastWordCount || !shouldEmit()) return
+            val windowStartMs = maxOf(keepRangeMs.first, positionUs / 1000L - PARTIAL_LOOKBACK_MS)
+            val windowEndMs = minOf(keepRangeMs.last, positionUs / 1000L)
+            val recentSegments = segments.filter { it.startMs in windowStartMs..windowEndMs }
+            if (recentSegments.isEmpty()) return
+            val silences = mutableListOf<LongRange>()
+            val partialRange = windowStartMs..windowEndMs
+            for (range in vadSilences) addClippedSilence(range, partialRange, silences)
+            for (range in silenceDetector?.snapshot(windowStartMs).orEmpty()) {
+                addClippedSilence(range, partialRange, silences)
+            }
+            nextEmitUs = positionUs + PARTIAL_EMIT_INTERVAL_US
+            lastWordCount = segments.size
+            emit(recentSegments, mergeSilenceRanges(silences))
+        }
+    }
+
     private suspend fun decodeChunk(
         file: File,
         engine: CachedEngine,
@@ -678,6 +736,7 @@ object DownloadedAudioTranscriber {
         isLastChunk: Boolean,
         sharedVad: Vad? = null,
         onDecodedPrimaryUs: (Long) -> Unit,
+        partialEmitter: ChunkPartialEmitter? = null,
     ): ChunkResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -696,7 +755,7 @@ object DownloadedAudioTranscriber {
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(inputFormat, null, null, 0)
             codec.start()
-            extractor.seekTo(decodeStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            extractor.seekTo(decodeStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             val vad = sharedVad ?: createVad(engine.vadModelPath).also { ownedVad = it }
             val primaryLengthUs = (primaryEndUs - primaryStartUs).coerceAtLeast(0L)
@@ -805,6 +864,13 @@ object DownloadedAudioTranscriber {
                                     silenceDetector?.acceptFloats(pcmFloat, count)
                                     vadFeeder.accept(pcmFloat, count)
                                     drainVad(offsetMs)
+                                    partialEmitter?.onDecoded(
+                                        info.presentationTimeUs,
+                                        segments,
+                                        vadSilenceRanges,
+                                        silenceDetector,
+                                        keepRangeMs,
+                                    )
                                 }
                             }
                             outputEnded = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0

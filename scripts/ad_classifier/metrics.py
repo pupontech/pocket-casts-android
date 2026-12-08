@@ -32,6 +32,7 @@ def evaluate(records: list[dict[str, Any]], predictions: dict[str, list[dict[str
     predictions, baseline = predictions or {}, baseline or {}
     total_paid = total_editorial = listening_ms = recovered = lost = 0
     tp = pred_seconds = false_adfree = 0
+    matched_breaks = total_gold_breaks = total_pred_breaks = 0
     start_errors = []; end_errors = []; break_ious = []; paired = {}
     for row in records:
         eid = row["episode_id"]; duration = row["duration_ms"]; listening_ms += duration
@@ -67,6 +68,22 @@ def evaluate(records: list[dict[str, Any]], predictions: dict[str, list[dict[str
                 overlap = _intersection(nearest, (gs,ge))
                 union_ms = (ge-gs) + (nearest[1]-nearest[0]) - overlap
                 break_ious.append(overlap / union_ms if union_ms else 0.0)
+        # True 1-to-1 greedy IoU>=0.3 break matching (distinct from duration-weighted break_precision)
+        total_gold_breaks += len(gold)
+        total_pred_breaks += len(pred)
+        candidates = []
+        for gi, g in enumerate(gold):
+            for pi, p in enumerate(pred):
+                ov = _intersection(p, g)
+                if ov > 0:
+                    uni = (g[1] - g[0]) + (p[1] - p[0]) - ov
+                    iou = ov / uni if uni else 0.0
+                    if iou >= 0.3:
+                        candidates.append((iou, gi, pi))
+        used_g = set(); used_p = set()
+        for _, gi, pi in sorted(candidates, reverse=True):
+            if gi not in used_g and pi not in used_p:
+                used_g.add(gi); used_p.add(pi); matched_breaks += 1
         paired[row["show_id"]] = paired.get(row["show_id"], {"episode_count":0,"paid_recovered_ms":0,"editorial_lost_ms":0})
         paired[row["show_id"]]["episode_count"] += 1
         paired[row["show_id"]]["paid_recovered_ms"] += rec
@@ -78,6 +95,8 @@ def evaluate(records: list[dict[str, Any]], predictions: dict[str, list[dict[str
             "editorial_seconds_lost_per_listening_hour": lost / max(listening_ms, 1) * 3_600,
             "ad_second_recall": recovered / total_paid if total_paid else None,
             "break_precision": recovered / pred_seconds if pred_seconds else None,
+            "one_to_one_break_precision": matched_breaks / total_pred_breaks if total_pred_breaks else None,
+            "one_to_one_break_recall": matched_breaks / total_gold_breaks if total_gold_breaks else None,
             "mean_break_iou": statistics.mean(break_ious) if break_ious else None,
             "false_skipped_ms_on_ad_free_episodes": false_adfree,
             "median_start_boundary_error_ms": statistics.median(start_errors) if start_errors else None,

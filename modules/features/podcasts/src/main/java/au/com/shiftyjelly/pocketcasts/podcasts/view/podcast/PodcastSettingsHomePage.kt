@@ -268,23 +268,22 @@ internal fun PodcastSettingsHomePage(
         }
         val inheritAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_inherit)
         val offAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_off)
-        val suggestAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_suggest)
         val autoAdSkipLabel = stringResource(LR.string.podcast_settings_ad_skip_auto)
         SettingRadioDialogRow(
             primaryText = stringResource(LR.string.podcast_settings_ad_skip_title),
             secondaryText = when (uiState.adSkipMode) {
                 PodcastAdSkipMode.INHERIT -> inheritAdSkipLabel
                 PodcastAdSkipMode.OFF -> offAdSkipLabel
-                PodcastAdSkipMode.SUGGEST -> suggestAdSkipLabel
+                PodcastAdSkipMode.SUGGEST -> autoAdSkipLabel
                 PodcastAdSkipMode.AUTO -> autoAdSkipLabel
             },
-            options = PodcastAdSkipMode.entries,
-            savedOption = uiState.adSkipMode,
+            options = PodcastAdSkipMode.entries.filter { it != PodcastAdSkipMode.SUGGEST },
+            savedOption = if (uiState.adSkipMode == PodcastAdSkipMode.SUGGEST) PodcastAdSkipMode.AUTO else uiState.adSkipMode,
             optionToLocalisedString = { mode ->
                 when (mode) {
                     PodcastAdSkipMode.INHERIT -> inheritAdSkipLabel
                     PodcastAdSkipMode.OFF -> offAdSkipLabel
-                    PodcastAdSkipMode.SUGGEST -> suggestAdSkipLabel
+                    PodcastAdSkipMode.SUGGEST -> autoAdSkipLabel
                     PodcastAdSkipMode.AUTO -> autoAdSkipLabel
                 }
             },

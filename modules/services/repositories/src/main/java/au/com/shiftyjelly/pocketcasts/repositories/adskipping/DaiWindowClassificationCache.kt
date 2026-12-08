@@ -29,15 +29,23 @@ class DaiWindowClassificationCache(
         val intervals = try {
             DataInputStream(BufferedInputStream(entry.inputStream())).use { input ->
                 require(input.readInt() == MAGIC) { "Invalid DAI cache magic" }
-                require(input.readInt() == FORMAT_VERSION) { "Unsupported DAI cache version" }
+                val version = input.readInt()
+                require(version in 1..FORMAT_VERSION) { "Unsupported DAI cache version" }
                 val count = input.readInt()
                 require(count in 0..MAX_INTERVALS) { "Invalid interval count" }
                 List(count) {
                     val startMs = input.readLong()
                     val endMs = input.readLong()
                     val hasReturnCue = input.readBoolean()
+                    val playbackAction = if (version >= 2) {
+                        val ordinal = input.readInt()
+                        AdPlaybackAction.entries.getOrNull(ordinal)
+                            ?: throw IllegalArgumentException("Invalid cached playbackAction")
+                    } else {
+                        AdPlaybackAction.AUTO_ELIGIBLE
+                    }
                     require(startMs >= 0 && endMs > startMs) { "Invalid cached interval" }
-                    AdSkipInterval(startMs, endMs, hasReturnCue)
+                    AdSkipInterval(startMs, endMs, hasReturnCue, playbackAction)
                 }.also { require(input.read() == -1) { "Unexpected trailing cache data" } }
             }
         } catch (_: Exception) {
@@ -71,6 +79,7 @@ class DaiWindowClassificationCache(
                     output.writeLong(interval.startMs)
                     output.writeLong(interval.endMs)
                     output.writeBoolean(interval.hasReturnCue)
+                    output.writeInt(interval.playbackAction.ordinal)
                 }
             }
             if (!temporary.renameTo(entry)) {
@@ -114,7 +123,7 @@ class DaiWindowClassificationCache(
 
     private companion object {
         const val MAGIC = 0x44414943 // DAIC
-        const val FORMAT_VERSION = 1
+        const val FORMAT_VERSION = 2
         const val MAX_INTERVALS = 10_000
         const val ENTRY_SUFFIX = ".dai-cache"
         const val DEFAULT_MAX_ENTRIES = 256

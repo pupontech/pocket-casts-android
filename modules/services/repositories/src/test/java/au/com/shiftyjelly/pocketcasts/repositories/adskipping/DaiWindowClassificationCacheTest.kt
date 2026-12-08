@@ -23,6 +23,17 @@ class DaiWindowClassificationCacheTest {
     }
 
     @Test
+    fun `preserves suggest-only and auto-skip playback actions`() {
+        val cache = DaiWindowClassificationCache(temporaryFolder.newFolder())
+        val mixed = listOf(
+            AdSkipInterval(1_100, 2_000, hasReturnCue = false, playbackAction = AdPlaybackAction.SUGGEST_ONLY),
+            AdSkipInterval(2_500, 4_000, hasReturnCue = true, playbackAction = AdPlaybackAction.AUTO_ELIGIBLE),
+        )
+        cache.put(FINGERPRINT, 1_000, 5_000, MODEL, CLASSIFIER, mixed)
+        assertEquals(mixed, cache.get(FINGERPRINT, 1_000, 5_000, MODEL, CLASSIFIER))
+    }
+
+    @Test
     fun `empty result is cached`() {
         val cache = DaiWindowClassificationCache(temporaryFolder.newFolder())
         cache.put(FINGERPRINT, 1_000, 5_000, MODEL, CLASSIFIER, emptyList())
