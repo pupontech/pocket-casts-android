@@ -53,6 +53,11 @@ enum class ThemeSetting(
         serverId = 8,
         analyticsValue = "classic",
     ),
+    E_INK(
+        id = "eInk",
+        serverId = 9,
+        analyticsValue = "e_ink",
+    ),
     ;
 
     class UserSettingPref(

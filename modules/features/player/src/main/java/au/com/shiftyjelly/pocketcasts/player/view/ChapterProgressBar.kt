@@ -37,6 +37,7 @@ class ChapterProgressBar @JvmOverloads constructor(
             field = value
             backgroundPaint.color = when {
                 field.darkTheme -> ThemeColor.playerContrast06(field)
+                field == Theme.ThemeType.E_INK -> ThemeColor.playerContrast06(field)
                 field == Theme.ThemeType.LIGHT_CONTRAST -> ThemeColor.primaryUi05(field)
                 else -> ThemeColor.primaryUi04(field)
             }

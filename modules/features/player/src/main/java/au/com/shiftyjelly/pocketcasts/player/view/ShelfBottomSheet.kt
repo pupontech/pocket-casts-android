@@ -34,7 +34,8 @@ class ShelfBottomSheet : BaseDialogFragment() {
     private val episodeId: String
         get() = requireArguments().requireString(ARG_EPISODE_ID)
 
-    override val statusBarIconColor: StatusBarIconColor = StatusBarIconColor.Light
+    override val statusBarIconColor: StatusBarIconColor
+        get() = if (theme.activeTheme.isEInk) StatusBarIconColor.Dark else StatusBarIconColor.Light
 
     private val playerViewModel: PlayerViewModel by activityViewModels()
     private val shelfSharedViewModel: ShelfSharedViewModel by activityViewModels()
@@ -54,12 +55,13 @@ class ShelfBottomSheet : BaseDialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ) = contentWithoutConsumedInsets {
-        // set the initial background color to black to stop the dialog from flashing white
-        setDialogTint(Color.BLACK)
+        val isEInk = theme.activeTheme.isEInk
+        // set the initial background color to avoid flashing the wrong tone
+        setDialogTint(if (isEInk) Color.WHITE else Color.BLACK)
         playerViewModel.playingEpisodeLive.observe(viewLifecycleOwner) { (_, backgroundColor) ->
             setDialogTint(backgroundColor)
         }
-        AppTheme(Theme.ThemeType.DARK) {
+        AppTheme(if (isEInk) Theme.ThemeType.E_INK else Theme.ThemeType.DARK) {
             ShelfBottomSheetPage(
                 shelfViewModel = shelfViewModel,
                 shelfSharedViewModel = shelfSharedViewModel,

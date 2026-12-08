@@ -245,6 +245,7 @@ class PlayerContainerFragment :
             val upNextDrawable: Drawable? = AppCompatResources.getDrawable(binding.upNextButton.context, drawableId)
             binding.upNextButton.setImageDrawable(upNextDrawable)
             binding.countText.text = if (upNextCount == 0) "" else upNextCount.coerceAtMost(Settings.UP_NEXT_BADGE_MAX_COUNT).toString()
+            binding.countText.setTextColor(if (theme.activeTheme.isEInk) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
 
             binding.upNextButton.setOnClickListener {
                 openUpNext(UpNextSource.PLAYER)

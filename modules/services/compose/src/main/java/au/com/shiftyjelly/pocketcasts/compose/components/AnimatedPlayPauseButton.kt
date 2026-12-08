@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import au.com.shiftyjelly.pocketcasts.compose.theme
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.SimpleColorFilter
 import com.airbnb.lottie.compose.LottieAnimation
@@ -93,11 +95,21 @@ fun AnimatedPlayPauseButton(
         )
     }
 
-    LaunchedEffect(isPlaying) {
-        lottieAnimatable.animate(
-            composition = composition,
-            clipSpec = clipSpec,
-        )
+    val isEInk = MaterialTheme.theme.isEInk
+    LaunchedEffect(composition, isPlaying, isEInk) {
+        val loadedComposition = composition ?: return@LaunchedEffect
+        if (isEInk) {
+            val targetFrame = if (isPlaying) FRAME_MAX else FRAME_PLAY_IMAGE
+            lottieAnimatable.snapTo(
+                composition = loadedComposition,
+                progress = loadedComposition.getProgressForFrame(targetFrame.toFloat()),
+            )
+        } else {
+            lottieAnimatable.animate(
+                composition = loadedComposition,
+                clipSpec = clipSpec,
+            )
+        }
     }
 }
 
@@ -147,11 +159,12 @@ fun AnimatedPlayButton(
         )
     }
 
-    LaunchedEffect(composition, isPlaying) {
+    val isEInk = MaterialTheme.theme.isEInk
+    LaunchedEffect(composition, isPlaying, isEInk) {
         val loadedComposition = composition ?: return@LaunchedEffect
         val previousIsPlaying = displayedIsPlaying
         displayedIsPlaying = isPlaying
-        if (previousIsPlaying == null || previousIsPlaying == isPlaying) {
+        if (previousIsPlaying == null || previousIsPlaying == isPlaying || isEInk) {
             val frame = if (isPlaying) PLAY_BUTTON_FRAME_PLAYING else PLAY_BUTTON_FRAME_PAUSED
             lottieAnimatable.snapTo(loadedComposition, progress = loadedComposition.getProgressForFrame(frame.toFloat()))
         } else {
