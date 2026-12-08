@@ -1,5 +1,7 @@
 # Offline Podcast Ad Classifier Architecture & Execution Plan
 
+> **Status note:** This document captures the initial Tier-1/Tier-2 classifier design proposal. For the **current implemented models, 2-stage Hybrid Fast cascade (`Tiny → MiniLM-6L` + `SponsorSkipperNet v1.1`), MinusPod proxy, build flags, and verified benchmark results**, see [Ad-Skipping Models, Benchmarks & Build Options](ad-skipping-models.md).
+
 Proposed design for adding a small, trained offline English ad classifier to `feature/local-ad-skipping`. The goal is to recover more paid-ad seconds than the current Kotlin rule engine (`AdDetector`) at the same editorial-loss budget, with lower latency and full offline privacy compared to the optional cloud `LlmAdClassifier`.
 
 > **Fork & branch rules (`docs/fork-architecture-rules.md`):** Develop and commit all ad-classifier docs, scripts, and Android code on `feature/local-ad-skipping` first, then merge into `personal/daily-driver`. Keep private audio, corpora, and trained model artifacts outside the public `pupontech/pocket-casts-android` source fork.
