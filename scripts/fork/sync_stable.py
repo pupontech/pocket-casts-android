@@ -57,6 +57,10 @@ def prepare(remote, release, state_path):
             if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
                 git("commit", "-m", f"Record stable upstream {tag} [skip ci]")
         prepared[branch] = git("rev-parse", "HEAD")
+        changed_workflows = git("diff", "--name-only", originals[branch], prepared[branch], "--", ".github/workflows")
+        if changed_workflows:
+            raise RuntimeError("Upstream workflow changes need a manual merge with workflow permissions; nothing was pushed: "
+                               + changed_workflows)
     state_path.write_text(json.dumps({"tag": tag, "sha": stable, "originals": originals,
                                       "prepared": prepared}, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared stable {tag}; remote branches are unchanged until checks pass.")

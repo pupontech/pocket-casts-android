@@ -2,9 +2,11 @@
 
 The `Fork Build & Release` workflow checks for a new stable Pocket Casts release every Monday at 09:00 UTC. That is 11:00 in Israel during winter and 12:00 during summer. It also supports manual runs from GitHub Actions. Development snapshots from upstream `main` are excluded from scheduled updates.
 
-The workflow merges the stable tag separately into `feature/e-ink-theme` and `feature/local-ad-skipping`, then combines those branches into `personal/daily-driver`. Merge commits preserve existing work without rewriting published branch history. `main` remains an independent upstream mirror. A generated `ThemeColor.kt` conflict can be repaired with the existing theme generator; other conflicts stop the run for review.
+The workflow merges the stable tag separately into `feature/e-ink-theme` and `feature/local-ad-skipping`, then combines those branches into `personal/daily-driver`. Merge commits preserve existing work without rewriting published branch history. `main` remains an independent upstream mirror. A generated `ThemeColor.kt` conflict can be repaired with the existing theme generator; other conflicts stop the run for review. Upstream changes to GitHub workflow files also require a manual merge because the standard workflow token cannot modify workflows.
 
 Formatting, ad-skipping and player tests, all four platform Kotlin compilations, app lint, and the minified APK build must succeed before the workflow pushes the three branches together. The push is atomic and never forced. Concurrent edits that conflict with the prepared branch updates stop publication. A push made with GitHub's workflow token does not trigger a second push build.
+
+Hosted CI runs each platform compilation and lint in separate steps. The default profile limits Gradle to a 4 GiB heap, Kotlin to 2 GiB, and two workers, with project parallelism disabled. Lint uses one worker; APK packaging uses one worker and a 6 GiB Gradle heap. Each Gradle invocation uses a fresh single-use daemon. These settings apply only through `scripts/fork/gradle_ci.sh`; local developer settings remain separate.
 
 ## Private publication
 
@@ -18,7 +20,7 @@ The APK version code is `upstreamVersionCode * 10000 + workflowRunNumber`, and i
 
 Both arm64 and universal APKs retain `au.com.shiftyjelly.pocketcasts.debug`. Verification checks the Android package and version code, signing certificate, ZIP integrity, and native library architectures. The private release includes SHA-256 checksums.
 
-The default signing key remains the repository's existing `debug.keystore`, preserving compatibility with current personal installs. Optional `FORK_KEYSTORE_BASE64`, `FORK_KEYSTORE_PASSWORD`, `FORK_KEY_ALIAS`, and `FORK_KEY_PASSWORD` secrets must describe the same key as the installed app. Changing the signing key requires a separate migration; do not rotate it as part of a routine update.
+The default signing key remains the repository's existing `debug.keystore`, preserving compatibility with current personal installs. Optional `FORK_KEYSTORE_BASE64`, `FORK_KEYSTORE_PASSWORD`, `FORK_KEY_ALIAS`, and `FORK_KEY_PASSWORD` secrets must describe the same key as the installed app. The existing certificate fingerprint is pinned in the workflow. Changing the signing key requires a separate migration and an explicit pin update; do not rotate it as part of a routine update.
 
 ## Obtainium
 

@@ -102,8 +102,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: steps.release.outputs.skip != 'true'
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: 'false'
       - uses: gradle/actions/setup-gradle@v4
         if: steps.release.outputs.skip != 'true'
 
@@ -139,15 +142,36 @@ jobs:
       - name: Run formatting and fork tests
         if: steps.release.outputs.skip != 'true'
         run: |
-          ./gradlew spotlessCheck \
+          bash scripts/fork/gradle_ci.sh spotlessCheck \
             :modules:services:repositories:testDebugUnitTest --tests '*adskipping*' \
             :modules:features:player:testDebugUnitTest --stacktrace
 
-      - name: Compile all platforms and lint
+      - name: Compile phone app
         if: steps.release.outputs.skip != 'true'
-        run: |
-          ./gradlew :app:compileDebugProdKotlin :automotive:compileDebugProdKotlin \
-            :wear:compileDebugProdKotlin :tv:compileDebugProdKotlin :app:lintDebugProd --stacktrace
+        timeout-minutes: 30
+        run: bash scripts/fork/gradle_ci.sh :app:compileDebugProdKotlin --stacktrace
+
+      - name: Compile Automotive
+        if: steps.release.outputs.skip != 'true'
+        timeout-minutes: 20
+        run: bash scripts/fork/gradle_ci.sh :automotive:compileDebugProdKotlin --stacktrace
+
+      - name: Compile Wear
+        if: steps.release.outputs.skip != 'true'
+        timeout-minutes: 20
+        run: bash scripts/fork/gradle_ci.sh :wear:compileDebugProdKotlin --stacktrace
+
+      - name: Compile TV
+        if: steps.release.outputs.skip != 'true'
+        timeout-minutes: 20
+        run: bash scripts/fork/gradle_ci.sh :tv:compileDebugProdKotlin --stacktrace
+
+      - name: Lint phone app
+        if: steps.release.outputs.skip != 'true'
+        timeout-minutes: 30
+        env:
+          FORK_CI_WORKERS: '1'
+        run: bash scripts/fork/gradle_ci.sh :app:lintDebugProd --stacktrace
 
       - name: Build and verify APKs
         if: steps.release.outputs.skip != 'true'
@@ -158,8 +182,10 @@ jobs:
           FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
           VERSION: ${{ steps.meta.outputs.version_name }}
           MINIFIED: ${{ steps.meta.outputs.minified }}
+          FORK_CI_HEAP: 6g
+          FORK_CI_WORKERS: '1'
         run: |
-          ./gradlew :app:assembleDebugProd -PforkMinify="$MINIFIED" -PforkSplitArm64=true --stacktrace
+          bash scripts/fork/gradle_ci.sh :app:assembleDebugProd -PforkMinify="$MINIFIED" -PforkSplitArm64=true --stacktrace
           mkdir -p "$RUNNER_TEMP/release"
           cp app/build/outputs/apk/debugProd/app-arm64-v8a-debugProd.apk "$RUNNER_TEMP/release/Pocket-Casts-${VERSION}-arm64-v8a.apk"
           cp app/build/outputs/apk/debugProd/app-universal-debugProd.apk "$RUNNER_TEMP/release/Pocket-Casts-${VERSION}-universal.apk"
