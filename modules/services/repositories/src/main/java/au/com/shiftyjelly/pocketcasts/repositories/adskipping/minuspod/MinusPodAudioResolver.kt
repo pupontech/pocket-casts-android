@@ -1,0 +1,487 @@
+package au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod
+
+import au.com.shiftyjelly.pocketcasts.models.entity.BaseEpisode
+import au.com.shiftyjelly.pocketcasts.models.entity.Podcast
+import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.MinusPodConfig
+import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
+import au.com.shiftyjelly.pocketcasts.servers.di.Downloads
+import dagger.Lazy
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.w3c.dom.Element
+import timber.log.Timber
+
+/**
+ * Transparently resolves a Pocket Casts [PodcastEpisode] to its ad-free MinusPod enclosure URL
+ * using MinusPod's key-gated OPML and RSS feeds.
+ *
+ * Always fails open (returns `null`) on network errors, timeouts, or unmatched/unprocessed episodes
+ * so Pocket Casts seamlessly falls back to the original podcast audio without affecting playback
+ * history, stats, or cloud sync.
+ */
+@Singleton
+class MinusPodAudioResolver internal constructor(
+    private val adSkipPreferences: AdSkipPreferences,
+    private val findPodcastByUuid: suspend (String) -> Podcast?,
+    private val httpClient: Lazy<Call.Factory>,
+    private val clockMs: () -> Long,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    @Inject
+    constructor(
+        adSkipPreferences: AdSkipPreferences,
+        podcastManager: Lazy<PodcastManager>,
+        @Downloads httpClient: Lazy<OkHttpClient>,
+    ) : this(
+        adSkipPreferences = adSkipPreferences,
+        findPodcastByUuid = { uuid -> podcastManager.get().findPodcastByUuid(uuid) },
+        httpClient = Lazy { httpClient.get().newBuilder().followRedirects(false).build() },
+        clockMs = System::currentTimeMillis,
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    data class MinusPodFeed(
+        val title: String,
+        val normalizedTitle: String,
+        val feedUrl: String,
+    )
+
+    data class MinusPodItem(
+        val title: String,
+        val normalizedTitle: String,
+        val guid: String?,
+        val publishedMs: Long?,
+        val enclosureUrl: String,
+        val enclosureMimeType: String?,
+    )
+
+    data class ResolvedAudio(
+        val url: String,
+        val mimeType: String?,
+    )
+
+    sealed interface TestResult {
+        data class Success(val feedCount: Int) : TestResult
+        data object Failure : TestResult
+    }
+
+    private data class CachedOpml(
+        val cacheKey: String,
+        val fetchedAtMs: Long,
+        val feeds: List<MinusPodFeed>,
+    )
+
+    private data class CachedRss(
+        val fetchedAtMs: Long,
+        val items: List<MinusPodItem>,
+    )
+
+    private val cacheGeneration = AtomicLong(0L)
+
+    @Volatile
+    private var opmlCache: CachedOpml? = null
+
+    private val rssCache = ConcurrentHashMap<String, CachedRss>()
+
+    fun clearCache() {
+        cacheGeneration.incrementAndGet()
+        opmlCache = null
+        rssCache.clear()
+    }
+
+    /** Thin hook for PlaybackManager/AdSkipPlaybackController: resolves a streaming episode via MinusPod. */
+    suspend fun resolveStreamAudio(episode: BaseEpisode): ResolvedAudio? {
+        if (episode !is PodcastEpisode || episode.isDownloaded || !episode.isAudio) return null
+        val config = adSkipPreferences.getMinusPodConfig()
+        if (!config.isConfigured) return null
+        val podcast = findPodcastByUuid(episode.podcastUuid)
+        return resolveAudio(podcast, episode)
+    }
+
+    suspend fun resolveAudio(
+        podcast: Podcast?,
+        episode: PodcastEpisode,
+    ): ResolvedAudio? {
+        val config = adSkipPreferences.getMinusPodConfig()
+        if (!config.isConfigured || podcast == null) return null
+
+        return withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            withContext(ioDispatcher) {
+                try {
+                    val feeds = getFeeds(config) ?: return@withContext null
+                    val matchedFeed = matchFeed(podcast.title, feeds) ?: return@withContext null
+                    val base = config.normalizedBaseUrl.toHttpUrl()
+                    val feedUrl = base.resolveOnSameOrigin(matchedFeed.feedUrl) ?: return@withContext null
+                    val items = getItems(feedUrl.toString()) ?: return@withContext null
+                    val matchedItem = matchEpisode(episode, items) ?: return@withContext null
+                    val audioUrl = feedUrl.resolveOnSameOrigin(matchedItem.enclosureUrl) ?: return@withContext null
+                    if (!isAudioAvailable(audioUrl)) return@withContext null
+                    ResolvedAudio(
+                        url = audioUrl.toString(),
+                        mimeType = matchedItem.enclosureMimeType,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Timber.d("MinusPod audio resolution failed; using the original stream")
+                    null
+                }
+            }
+        }
+    }
+
+    suspend fun testConnection(config: MinusPodConfig): TestResult = withContext(ioDispatcher) {
+        if (!MinusPodConfig.isValidBaseUrl(config.normalizedBaseUrl)) {
+            return@withContext TestResult.Failure
+        }
+        if (config.feedKey.isBlank()) {
+            return@withContext TestResult.Failure
+        }
+        val result = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            try {
+                val xml = fetchText(buildOpmlUrl(config))
+                    ?: return@withTimeoutOrNull TestResult.Failure
+                val feeds = parseOpml(xml)
+                TestResult.Success(feeds.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                TestResult.Failure
+            }
+        }
+        result ?: TestResult.Failure
+    }
+
+    private suspend fun getFeeds(config: MinusPodConfig): List<MinusPodFeed>? {
+        val now = clockMs()
+        val key = "${config.normalizedBaseUrl}|${config.feedKey}"
+        val cached = opmlCache
+        if (cached != null && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
+            return cached.feeds
+        }
+        val gen = cacheGeneration.get()
+        val xml = fetchText(buildOpmlUrl(config)) ?: return null
+        val feeds = parseOpml(xml)
+        if (cacheGeneration.get() == gen) {
+            opmlCache = CachedOpml(cacheKey = key, fetchedAtMs = now, feeds = feeds)
+        }
+        return feeds
+    }
+
+    private suspend fun getItems(feedUrl: String): List<MinusPodItem>? {
+        val now = clockMs()
+        val cached = rssCache[feedUrl]
+        if (cached != null && now - cached.fetchedAtMs < RSS_TTL_MS) {
+            return cached.items
+        }
+        val gen = cacheGeneration.get()
+        val xml = fetchText(feedUrl) ?: return null
+        val items = parseRss(xml)
+        if (cacheGeneration.get() == gen) {
+            rssCache[feedUrl] = CachedRss(fetchedAtMs = now, items = items)
+        }
+        return items
+    }
+
+    private suspend fun fetchText(url: String): String? = execute(Request.Builder().url(url).build()) { response ->
+        if (response.isSuccessful) {
+            readBoundedUtf8(response.body.byteStream(), MAX_XML_BYTES)
+        } else {
+            null
+        }
+    }
+
+    // The modified RSS can include unprocessed episodes with a publisher-supplied byte length.
+    // A ranged GET checks actual availability without buffering the enclosure or following passthrough redirects.
+    private suspend fun isAudioAvailable(url: HttpUrl): Boolean = execute(Request.Builder().url(url).header("Range", "bytes=0-0").build()) { response ->
+        response.isSuccessful && response.header("Content-Type")?.startsWith("audio/", ignoreCase = true) == true
+    }
+
+    private suspend fun <T> execute(request: Request, readResponse: (Response) -> T): T {
+        val call = httpClient.get().newCall(request)
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(e)
+                        }
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            try {
+                                val result = readResponse(it)
+                                if (continuation.isActive) continuation.resume(result)
+                            } catch (e: IOException) {
+                                if (continuation.isActive) continuation.resumeWithException(e)
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    private fun HttpUrl.resolveOnSameOrigin(value: String): HttpUrl? = resolve(value)?.takeIf {
+        it.scheme == scheme && it.host == host && it.port == port &&
+            it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
+    }
+
+    companion object {
+        private const val RESOLVE_TIMEOUT_MS = 8_000L
+        private const val OPML_TTL_MS = 10 * 60 * 1_000L
+        private const val RSS_TTL_MS = 3 * 60 * 1_000L
+        private const val PUB_DATE_TOLERANCE_MS = 36 * 60 * 60 * 1_000L
+        internal const val MAX_XML_BYTES = 4 * 1024 * 1024
+
+        private val TITLE_NON_ALNUM = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+        private val TRAILING_PODCAST_SUFFIX = Regex("\\s+(podcast|show|audio)$")
+        private val DOCTYPE_OR_ENTITY_PATTERN = Regex("<!\\s*(DOCTYPE|ENTITY)\\b", RegexOption.IGNORE_CASE)
+        private val RSS_DATE_PATTERNS = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, d MMM yyyy HH:mm:ss zzz",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        )
+
+        private val SUPPORTED_AUDIO_MIME_ALIASES = mapOf(
+            "audio/mpeg" to "audio/mpeg",
+            "audio/mp3" to "audio/mpeg",
+            "audio/mp4" to "audio/mp4",
+            "audio/x-m4a" to "audio/mp4",
+            "audio/m4a" to "audio/mp4",
+            "audio/aac" to "audio/aac",
+            "audio/ogg" to "audio/ogg",
+            "audio/opus" to "audio/opus",
+            "audio/flac" to "audio/flac",
+            "audio/wav" to "audio/wav",
+            "audio/x-wav" to "audio/wav",
+            "audio/webm" to "audio/webm",
+        )
+
+        internal fun normalizeMimeType(raw: String?): String? {
+            val cleaned = raw?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+            if (cleaned.isEmpty()) return null
+            return SUPPORTED_AUDIO_MIME_ALIASES[cleaned]
+        }
+
+        internal fun buildOpmlUrl(config: MinusPodConfig): String {
+            return config.normalizedBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegments("opml/modified.opml")
+                .addQueryParameter("key", config.feedKey.trim())
+                .build()
+                .toString()
+        }
+
+        internal fun normalizeTitle(raw: String): String {
+            return raw
+                .lowercase(Locale.US)
+                .replace('\u2019', '\'')
+                .replace('\u2018', '\'')
+                .replace('\u201c', '"')
+                .replace('\u201d', '"')
+                .replace("&amp;", " and ")
+                .replace("&", " and ")
+                .replace(TITLE_NON_ALNUM, " ")
+                .trim()
+        }
+
+        internal fun matchFeed(podcastTitle: String, feeds: List<MinusPodFeed>): MinusPodFeed? {
+            val target = normalizeTitle(podcastTitle)
+            if (target.isEmpty()) return null
+            val targetTrimmed = target.replace(TRAILING_PODCAST_SUFFIX, "").trim()
+
+            // 1. Exact normalized match
+            feeds.firstOrNull { it.normalizedTitle == target }?.let { return it }
+
+            // 2. Exact match after stripping common "(Audio)" / "Podcast" suffixes
+            feeds.firstOrNull { feed ->
+                val feedTrimmed = feed.normalizedTitle.replace(TRAILING_PODCAST_SUFFIX, "").trim()
+                feedTrimmed.isNotEmpty() && (feedTrimmed == targetTrimmed || feedTrimmed == target || feed.normalizedTitle == targetTrimmed)
+            }?.let { return it }
+
+            // 3. Prefix match for extended Pocket Casts titles like "Pivot with Kara Swisher..."
+            val prefixCandidates = feeds.filter { feed ->
+                val feedTrimmed = feed.normalizedTitle.replace(TRAILING_PODCAST_SUFFIX, "").trim()
+                feedTrimmed.length >= 4 && (
+                    target.startsWith("$feedTrimmed ") ||
+                        feed.normalizedTitle.startsWith("$targetTrimmed ")
+                    )
+            }
+            if (prefixCandidates.isNotEmpty()) {
+                return prefixCandidates.maxByOrNull { it.normalizedTitle.length }
+            }
+
+            return null
+        }
+
+        internal fun matchEpisode(episode: PodcastEpisode, items: List<MinusPodItem>): MinusPodItem? {
+            val targetTitle = normalizeTitle(episode.title)
+            if (targetTitle.isEmpty()) return null
+
+            // 1. Exact normalized title match
+            val exactMatches = items.filter { it.normalizedTitle == targetTitle }
+            val episodePubMs = episode.publishedDate.time
+            if (exactMatches.isNotEmpty()) {
+                val nearby = exactMatches.filter {
+                    it.publishedMs?.let { publishedMs -> abs(publishedMs - episodePubMs) <= PUB_DATE_TOLERANCE_MS } == true
+                }
+                return nearby.singleOrNull() ?: exactMatches.singleOrNull()?.takeIf { it.publishedMs == null }
+            }
+
+            // 2. Fuzzy token overlap within 36 hours of publish date
+            val targetTokens = targetTitle.split(' ').filter { it.length >= 2 }.toSet()
+            if (targetTokens.isEmpty()) return null
+            var bestItem: MinusPodItem? = null
+            var bestScore = 0.0
+            for (item in items) {
+                val itemPubMs = item.publishedMs
+                if (itemPubMs == null || abs(itemPubMs - episodePubMs) > PUB_DATE_TOLERANCE_MS) {
+                    continue
+                }
+                val itemTokens = item.normalizedTitle.split(' ').filter { it.length >= 2 }.toSet()
+                if (itemTokens.isEmpty()) continue
+                val intersection = targetTokens.intersect(itemTokens).size
+                val union = targetTokens.union(itemTokens).size
+                val jaccard = intersection.toDouble() / union.toDouble()
+                if (jaccard >= 0.65 && jaccard > bestScore) {
+                    bestScore = jaccard
+                    bestItem = item
+                }
+            }
+            return bestItem
+        }
+
+        internal fun parseOpml(xml: String): List<MinusPodFeed> {
+            rejectUnsafeXml(xml)
+            val doc = newSafeDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+            val outlines = doc.getElementsByTagName("outline")
+            val result = ArrayList<MinusPodFeed>(outlines.length)
+            for (i in 0 until outlines.length) {
+                val node = outlines.item(i) as? Element ?: continue
+                val url = node.getAttribute("xmlUrl").trim()
+                if (url.isEmpty()) continue
+                val title = node.getAttribute("title").ifBlank { node.getAttribute("text") }.trim()
+                if (title.isEmpty()) continue
+                result += MinusPodFeed(
+                    title = title,
+                    normalizedTitle = normalizeTitle(title),
+                    feedUrl = url,
+                )
+            }
+            return result
+        }
+
+        internal fun parseRss(xml: String): List<MinusPodItem> {
+            rejectUnsafeXml(xml)
+            val doc = newSafeDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+            val items = doc.getElementsByTagName("item")
+            val result = ArrayList<MinusPodItem>(items.length)
+            for (i in 0 until items.length) {
+                val item = items.item(i) as? Element ?: continue
+                val title = firstChildText(item, "title")?.trim().orEmpty()
+                if (title.isEmpty()) continue
+                val enclosure = firstChildElement(item, "enclosure") ?: continue
+                val enclosureUrl = enclosure.getAttribute("url").trim()
+                if (enclosureUrl.isEmpty()) continue
+                val enclosureMimeType = normalizeMimeType(enclosure.getAttribute("type"))
+                val guid = firstChildText(item, "guid")?.trim()?.takeIf { it.isNotEmpty() }
+                val pubDate = firstChildText(item, "pubDate")?.trim()?.let(::parseRssDateMs)
+                result += MinusPodItem(
+                    title = title,
+                    normalizedTitle = normalizeTitle(title),
+                    guid = guid,
+                    publishedMs = pubDate,
+                    enclosureUrl = enclosureUrl,
+                    enclosureMimeType = enclosureMimeType,
+                )
+            }
+            return result
+        }
+
+        private fun rejectUnsafeXml(xml: String) {
+            if (DOCTYPE_OR_ENTITY_PATTERN.containsMatchIn(xml)) {
+                throw SecurityException("XML DOCTYPE/ENTITY declarations are not allowed")
+            }
+        }
+
+        private fun readBoundedUtf8(input: java.io.InputStream, maxBytes: Int): String {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IOException("MinusPod XML response exceeded $maxBytes bytes")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+
+        private fun newSafeDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isExpandEntityReferences = false
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        }.newDocumentBuilder()
+
+        private fun firstChildElement(parent: Element, tagName: String): Element? {
+            val children = parent.childNodes
+            for (i in 0 until children.length) {
+                val child = children.item(i) as? Element ?: continue
+                if (child.tagName.equals(tagName, ignoreCase = true)) return child
+            }
+            return null
+        }
+
+        private fun firstChildText(parent: Element, tagName: String): String? {
+            return firstChildElement(parent, tagName)?.textContent
+        }
+
+        private fun parseRssDateMs(raw: String): Long? {
+            for (pattern in RSS_DATE_PATTERNS) {
+                val parsed: Date? = runCatching {
+                    SimpleDateFormat(pattern, Locale.US).parse(raw)
+                }.getOrNull()
+                if (parsed != null) return parsed.time
+            }
+            return null
+        }
+    }
+}

@@ -1,17 +1,17 @@
 # Ad-Skipping Models, Benchmarks & Build Options
 
-Single source of truth for all local ad-skipping model variants, 2-stage cascades, audio fallbacks, build flags, and the optional transparent MinusPod audio proxy on `feature/local-ad-skipping`.
+Hybrid Fast is the daily-driver build. This guide records the models it uses, the alternatives tested, and the Gradle flags for reproducing each build.
 
 > **Privacy & upstreamability boundary:** Private training corpora, audio recordings, and `.onnx` model weights are kept outside the public `pupontech/pocket-casts-android` source fork. Build flags default to `false` so upstream and default CI builds require no external model downloads.
 
 ---
 
-## 1. Selected Production Configuration: Hybrid Fast + Optional MinusPod Proxy
+## 1. Hybrid Fast and optional MinusPod streaming
 
 The current recommended daily-driver build combines:
 
 1. **Optional MinusPod Transparent Audio Proxy (Settings → Playback → Ad skipping):**
-   - When configured with a self-hosted MinusPod server (`https://` anywhere, or `http://` on local/LAN/Tailscale hosts) and feed key, Pocket Casts transparently resolves matched episodes to MinusPod's pre-cut ad-free audio for local phone streaming. The stream keeps the Pocket Casts episode identity. Resume points and bookmarks use the active audio timeline and can shift when switching between a cut stream and the publisher's audio.
+   - When configured with a self-hosted MinusPod server (`https://` anywhere, or `http://` on a LAN hostname or a private address, including a Tailscale IP) and feed key, Pocket Casts transparently resolves matched episodes to MinusPod's pre-cut ad-free audio for local phone streaming. The stream keeps the Pocket Casts episode identity. Resume points and bookmarks use the active audio timeline and can shift when switching between a cut stream and the publisher's audio.
    - Preserves RSS enclosure MIME types (`audio/mpeg`, `audio/mp4`, `audio/ogg`, etc.) instead of forcing MP3, and suppresses publisher chapters and local ad-skip intervals on the cut timeline.
    - Always fails open to original Pocket Casts audio on timeout, network failure, or unprocessed episodes (when "Only use processed episodes" is enabled).
 2. **Hybrid Fast Local Pipeline (`-PsponsorHybridFast=true`, `61.36 MiB` total generated assets):**
@@ -121,7 +121,17 @@ The 10-layer D1080 candidate has an 85.78 MiB INT8 graph. The earlier Tier 2 BER
 
 ---
 
-## 5. Building Locally
+## 5. Setting up MinusPod on a phone
+
+In **Settings ? Playback ? Ad skipping**, turn on **MinusPod ad-free audio**.
+Enter the MinusPod feed server URL and its feed key, then tap **Test MinusPod connection**.
+Use the same public URL that the server advertises in its modified OPML so the RSS and audio URLs stay on the configured origin.
+
+Stream a matching episode that MinusPod has processed. The player status shows **MinusPod ? Ad-free audio**.
+Turning on **Only expose processed episodes** on the MinusPod server keeps unfinished items out of its feeds. The app also checks the enclosure before using it.
+This setting applies when opening a local phone stream. To change the audio source for an active episode, reopen playback.
+
+## 6. Building Locally
 
 ```bash
 # 1. Stage verified Hybrid Fast + SponsorSkipperNet v1.1 assets from local model store

@@ -60,4 +60,20 @@
     <string name="settings_sponsorsieve_d1080_summary">Bundled offline 7-layer block-attention distilled classifier (76 MiB), tuned for Dimensity 1080 with playhead-first streaming and silence/chapter snapping. No API key required.</string>
     <string name="ad_skip_source_hybrid_fast" translatable="false">Hybrid Fast</string>
     <string name="settings_hybrid_fast_summary">Bundled offline 2-stage Tiny + MiniLM-6L transcript classifier (27 MiB, 12x faster) plus SponsorSkipperNet v1.1 audio fallback (35 MiB) for downloads without transcripts. No ASR download or API key required.</string>
+    <string name="ad_skip_source_minuspod" translatable="false">MinusPod</string>
+    <string name="ad_skip_minuspod_active">MinusPod · Ad-free audio</string>
+    <string name="settings_minuspod_title">MinusPod ad-free audio</string>
+    <string name="settings_minuspod_summary">Play processed MinusPod audio when streaming a matching episode.</string>
+    <string name="settings_minuspod_base_url_title">MinusPod server URL</string>
+    <string name="settings_minuspod_base_url_hint">https://minuspod.example.com</string>
+    <string name="settings_minuspod_base_url_not_set">Not set</string>
+    <string name="settings_minuspod_feed_key_title">MinusPod feed key</string>
+    <string name="settings_minuspod_feed_key_hint">Paste your MinusPod feed key</string>
+    <string name="settings_minuspod_feed_key_not_set">Not set</string>
+    <string name="settings_minuspod_feed_key_configured">Configured (%1$s)</string>
+    <string name="settings_minuspod_test_title">Test MinusPod connection</string>
+    <string name="settings_minuspod_test_idle">Tap to verify OPML access and feed count</string>
+    <string name="settings_minuspod_test_running">Testing connection…</string>
+    <string name="settings_minuspod_test_success">Connected · %1$d feeds available</string>
+    <string name="settings_minuspod_test_failure">Could not connect. Check your server URL and feed key.</string>
 </resources>

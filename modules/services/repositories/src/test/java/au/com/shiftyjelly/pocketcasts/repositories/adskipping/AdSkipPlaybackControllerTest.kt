@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackState
 import au.com.shiftyjelly.pocketcasts.repositories.playback.Player
@@ -24,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -78,7 +80,7 @@ class AdSkipPlaybackControllerTest {
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
         whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("podcast")).thenReturn(PodcastAdSkipMode.SUGGEST)
-        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs, mock())
         controller.bind(host)
         controller.onEpisodeChanged("episode")
         val sponsor = Chapter("Ad break", 0.seconds, 10.seconds, index = 0, uiIndex = 1)
@@ -160,7 +162,7 @@ class AdSkipPlaybackControllerTest {
         whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("pod-seek")).thenReturn(PodcastAdSkipMode.AUTO)
 
-        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs, mock())
         controller.bind(host)
         controller.onEpisodeChanged("ep-seek")
         controller.prepare(episode, false)
@@ -220,7 +222,7 @@ class AdSkipPlaybackControllerTest {
         whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("pod-fp")).thenReturn(PodcastAdSkipMode.AUTO)
 
-        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs, mock())
         controller.bind(host)
         controller.onEpisodeChanged("ep-fp")
         controller.prepare(episode, false)
@@ -270,7 +272,7 @@ class AdSkipPlaybackControllerTest {
         whenever(prefs.getPodcastMode("pod-idle")).thenReturn(PodcastAdSkipMode.AUTO)
 
         var releaseCalls = 0
-        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs).apply {
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs, mock()).apply {
             releaseCachedModel = { releaseCalls++ }
         }
         controller.bind(host)
@@ -465,7 +467,47 @@ class AdSkipPlaybackControllerTest {
         verify(fixture.host).ensureChaptersObserved("episode")
     }
 
-    private suspend fun fixture(scope: CoroutineScope, file: File? = null): Fixture {
+    @Test
+    fun minusPodStreamSuppressesLocalTimelineAnalysisAndSponsorChapters() = runTest {
+        val resolver = mock<MinusPodAudioResolver>()
+        val realEpisode = PodcastEpisode(
+            uuid = "episode",
+            podcastUuid = "podcast",
+            title = "Test",
+            publishedDate = java.util.Date(),
+        )
+        whenever(resolver.resolveStreamAudio(realEpisode)).thenReturn(
+            MinusPodAudioResolver.ResolvedAudio(
+                url = "https://minuspod.example.com/ep.m4a?key=k",
+                mimeType = "audio/mp4",
+            ),
+        )
+        val fixture = fixture(backgroundScope, episodeOverride = realEpisode, minusPodResolver = resolver)
+        val applied = fixture.controller.applyMinusPodStreamOverride(realEpisode, isCastConnected = false)
+        assertTrue(applied)
+        assertEquals("https://minuspod.example.com/ep.m4a?key=k", realEpisode.overrideStreamUrl)
+        assertEquals("audio/mp4", realEpisode.overrideStreamContentType)
+
+        val chapters = fixture.controller.applySponsorChapters(sponsorChapters(10, 60))
+        assertTrue(chapters.isEmpty())
+
+        fixture.controller.prepare(realEpisode, isCastConnected = false)
+        runCurrent()
+
+        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+        assertEquals(emptyList<AdSkipInterval>(), fixture.controller.adIntervals.value)
+        assertEquals(
+            AdSkipUiStatus.Ready(adCount = 0, nextAdStartMs = null, scanSource = AdSkipScanSource.MINUS_POD),
+            fixture.controller.adSkipStatus.value,
+        )
+    }
+
+    private suspend fun fixture(
+        scope: CoroutineScope,
+        file: File? = null,
+        episodeOverride: PodcastEpisode? = null,
+        minusPodResolver: MinusPodAudioResolver = mock(),
+    ): Fixture {
         val flags = mock<FeatureProvider>()
         whenever(flags.hasFeature(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenReturn(true)
         whenever(flags.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenReturn(true)
@@ -476,12 +518,13 @@ class AdSkipPlaybackControllerTest {
         whenever(context.packageName).thenReturn("test")
         val appInfo = mock<ApplicationInfo>()
         whenever(packages.getApplicationInfo("test", PackageManager.GET_META_DATA)).thenReturn(appInfo)
-        val episode = mock<PodcastEpisode>()
-        whenever(episode.uuid).thenReturn("episode")
-        whenever(episode.podcastUuid).thenReturn("podcast")
-        whenever(episode.isAudio).thenReturn(true)
-        whenever(episode.isDownloaded).thenReturn(file != null)
-        whenever(episode.downloadedFilePath).thenReturn(file?.absolutePath)
+        val episode = episodeOverride ?: mock<PodcastEpisode>().also { ep ->
+            whenever(ep.uuid).thenReturn("episode")
+            whenever(ep.podcastUuid).thenReturn("podcast")
+            whenever(ep.isAudio).thenReturn(true)
+            whenever(ep.isDownloaded).thenReturn(file != null)
+            whenever(ep.downloadedFilePath).thenReturn(file?.absolutePath)
+        }
         val player = mock<Player>()
         whenever(player.filePath).thenReturn(file?.absolutePath)
         val host = mock<AdSkipPlaybackController.Host>()
@@ -501,7 +544,7 @@ class AdSkipPlaybackControllerTest {
         whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
         whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
         whenever(prefs.getPodcastMode("podcast")).thenReturn(PodcastAdSkipMode.AUTO)
-        val controller = AdSkipPlaybackController(context, scope, analysis, prefs)
+        val controller = AdSkipPlaybackController(context, scope, analysis, prefs, minusPodResolver)
         controller.bind(host)
         controller.onEpisodeChanged("episode")
         return Fixture(controller, episode, host, analysis, modelState, mappingVersion)
