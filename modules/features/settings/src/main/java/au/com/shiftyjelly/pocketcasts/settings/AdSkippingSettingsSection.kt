@@ -27,7 +27,9 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AsrModelPreset
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmProvider
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.MinusPodConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
@@ -39,6 +41,7 @@ import au.com.shiftyjelly.pocketcasts.localization.R as LR
 internal fun AdSkippingSettingsSection(
     englishAdSpeechModel: EnglishAdSpeechModel,
     adSkipPreferences: AdSkipPreferences,
+    minusPodAudioResolver: MinusPodAudioResolver,
     playbackManager: PlaybackManager,
     applicationScope: CoroutineScope,
     modifier: Modifier = Modifier,
@@ -50,6 +53,7 @@ internal fun AdSkippingSettingsSection(
     val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
     val adSkipPrefsVersion by adSkipPreferences.changes.collectAsStateWithLifecycle()
     val llmConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getLlmConfig() }
+    val minusPodConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getMinusPodConfig() }
     val asrModelPreset = remember(adSkipPrefsVersion) { adSkipPreferences.getAsrModelPreset() }
 
     Column(modifier = modifier) {
@@ -126,6 +130,15 @@ internal fun AdSkippingSettingsSection(
                 )
             }
         }
+        MinusPodSettingsRows(
+            config = minusPodConfig,
+            minusPodAudioResolver = minusPodAudioResolver,
+            applicationScope = applicationScope,
+            onSave = { updated ->
+                adSkipPreferences.setMinusPodConfig(updated)
+                minusPodAudioResolver.clearCache()
+            },
+        )
     }
 }
 
@@ -345,4 +358,112 @@ private fun LlmBaseUrlRow(
             )
         }
     }
+}
+
+@Composable
+private fun MinusPodSettingsRows(
+    config: MinusPodConfig,
+    minusPodAudioResolver: MinusPodAudioResolver,
+    applicationScope: CoroutineScope,
+    onSave: (MinusPodConfig) -> Unit,
+) {
+    var showUrlDialog by remember { mutableStateOf(false) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    var testStatus by remember(config.baseUrl, config.feedKey) { mutableStateOf<String?>(null) }
+    var isTesting by remember { mutableStateOf(false) }
+    val runningText = stringResource(LR.string.settings_minuspod_test_running)
+    val idleText = stringResource(LR.string.settings_minuspod_test_idle)
+    val successTemplate = stringResource(LR.string.settings_minuspod_test_success, 0)
+
+    SettingRow(
+        primaryText = stringResource(LR.string.settings_minuspod_title),
+        secondaryText = stringResource(LR.string.settings_minuspod_summary),
+        toggle = SettingRowToggle.Switch(checked = config.enabled),
+        modifier = Modifier.toggleable(value = config.enabled, role = Role.Switch) {
+            onSave(config.copy(enabled = !config.enabled))
+        },
+        indent = false,
+    )
+
+    if (!config.enabled) return
+
+    SettingRow(
+        primaryText = stringResource(LR.string.settings_minuspod_base_url_title),
+        secondaryText = config.normalizedBaseUrl.ifBlank {
+            stringResource(LR.string.settings_minuspod_base_url_not_set)
+        },
+        modifier = Modifier.clickable { showUrlDialog = true },
+        indent = false,
+    ) {
+        if (showUrlDialog) {
+            FormFieldDialog(
+                title = stringResource(LR.string.settings_minuspod_base_url_title),
+                placeholder = stringResource(LR.string.settings_minuspod_base_url_hint),
+                initialValue = config.baseUrl,
+                keyboardType = KeyboardType.Uri,
+                onConfirm = { value -> onSave(config.copy(baseUrl = value.trim())) },
+                onDismissRequest = { showUrlDialog = false },
+                isSaveEnabled = { it.isBlank() || MinusPodConfig.isValidBaseUrl(it.trim()) },
+            )
+        }
+    }
+
+    val keySummary = if (config.feedKey.isBlank()) {
+        stringResource(LR.string.settings_minuspod_feed_key_not_set)
+    } else {
+        val masked = if (config.feedKey.length > 4) "••••${config.feedKey.takeLast(4)}" else "••••"
+        stringResource(LR.string.settings_minuspod_feed_key_configured, masked)
+    }
+    SettingRow(
+        primaryText = stringResource(LR.string.settings_minuspod_feed_key_title),
+        secondaryText = keySummary,
+        modifier = Modifier.clickable { showKeyDialog = true },
+        indent = false,
+    ) {
+        if (showKeyDialog) {
+            FormFieldDialog(
+                title = stringResource(LR.string.settings_minuspod_feed_key_title),
+                placeholder = stringResource(LR.string.settings_minuspod_feed_key_hint),
+                initialValue = config.feedKey,
+                keyboardType = KeyboardType.Text,
+                onConfirm = { value -> onSave(config.copy(feedKey = value.trim())) },
+                onDismissRequest = { showKeyDialog = false },
+                isSaveEnabled = { true },
+            )
+        }
+    }
+
+    SettingRow(
+        primaryText = stringResource(LR.string.settings_minuspod_only_processed_title),
+        secondaryText = stringResource(LR.string.settings_minuspod_only_processed_summary),
+        toggle = SettingRowToggle.Switch(checked = config.onlyProcessed),
+        modifier = Modifier.toggleable(value = config.onlyProcessed, role = Role.Switch) {
+            onSave(config.copy(onlyProcessed = !config.onlyProcessed))
+        },
+        indent = false,
+    )
+
+    SettingRow(
+        primaryText = stringResource(LR.string.settings_minuspod_test_title),
+        secondaryText = when {
+            isTesting -> runningText
+            testStatus != null -> testStatus
+            else -> idleText
+        },
+        modifier = Modifier.clickable(enabled = !isTesting) {
+            isTesting = true
+            testStatus = null
+            applicationScope.launch {
+                val result = minusPodAudioResolver.testConnection(config)
+                testStatus = when (result) {
+                    is MinusPodAudioResolver.TestResult.Success ->
+                        successTemplate.replace("0", result.feedCount.toString())
+                    is MinusPodAudioResolver.TestResult.Failure ->
+                        result.message
+                }
+                isTesting = false
+            }
+        },
+        indent = false,
+    )
 }

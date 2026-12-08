@@ -45,6 +45,7 @@ import au.com.shiftyjelly.pocketcasts.preferences.model.PlayOverNotificationSett
 import au.com.shiftyjelly.pocketcasts.repositories.R
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPlaybackController
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipUiStatus
 import au.com.shiftyjelly.pocketcasts.repositories.bookmark.BookmarkManager
 import au.com.shiftyjelly.pocketcasts.repositories.chromecast.CastManager
@@ -185,6 +186,7 @@ open class PlaybackManager @Inject constructor(
     private val generatedChapterSeeker: Lazy<GeneratedChapterSeeker>,
     private val playbackServiceErrorReporter: PlaybackServiceErrorReporter,
     private val adSkipController: AdSkipPlaybackController,
+    private val minusPodAudioResolver: MinusPodAudioResolver,
 ) : FocusManager.FocusChangeListener,
     AudioNoisyManager.AudioBecomingNoisyListener,
     CoroutineScope {
@@ -503,6 +505,17 @@ open class PlaybackManager @Inject constructor(
     private suspend fun applyStreamOverride(episode: BaseEpisode) {
         episode.overrideStreamUrl = null
         episode.overrideStreamContentType = null
+        if (episode is PodcastEpisode && !episode.isDownloaded && episode.isAudio) {
+            val podcast = podcastManager.findPodcastByUuid(episode.podcastUuid)
+            val minusPodUrl = minusPodAudioResolver.resolveAudioUrl(podcast, episode)
+            if (minusPodUrl != null) {
+                LogBuffer.i(LogBuffer.TAG_PLAYBACK, "Streaming MinusPod ad-free audio for episode ${episode.uuid}")
+                episode.overrideStreamUrl = minusPodUrl
+                episode.overrideStreamContentType = MimeTypes.AUDIO_MPEG
+                _streamHlsAvailable.value = false
+                return
+            }
+        }
         // Stream the first HLS alternate enclosure when streaming is on, or when the episode is HLS-only.
         val hlsUrl = alternateEnclosureManager.findForEpisode(episode.uuid).firstHlsStreamUrl()
         _streamHlsAvailable.value = hlsUrl != null

@@ -86,6 +86,32 @@ data class LlmConfig(
     }
 }
 
+/** Configuration for optional transparent MinusPod ad-free audio proxying. */
+data class MinusPodConfig(
+    val enabled: Boolean,
+    val baseUrl: String,
+    val feedKey: String,
+    val onlyProcessed: Boolean = true,
+) {
+    val normalizedBaseUrl: String
+        get() = baseUrl.trim().trimEnd('/')
+
+    val isConfigured: Boolean
+        get() = enabled &&
+            isValidBaseUrl(normalizedBaseUrl) &&
+            feedKey.trim().isNotEmpty()
+
+    companion object {
+        fun isValidBaseUrl(value: String): Boolean {
+            val url = value.trim().toHttpUrlOrNull() ?: return false
+            return (url.scheme == "https" || url.scheme == "http") &&
+                url.username.isEmpty() &&
+                url.password.isEmpty() &&
+                url.fragment == null
+        }
+    }
+}
+
 /** Stores per-podcast ad-skip modes and the optional LLM classifier configuration. */
 @Singleton
 class AdSkipPreferences(
@@ -188,6 +214,27 @@ class AdSkipPreferences(
         bumpChanges()
     }
 
+    @Synchronized
+    fun getMinusPodConfig(): MinusPodConfig {
+        return MinusPodConfig(
+            enabled = preferences.getBoolean(KEY_MINUSPOND_ENABLED, false),
+            baseUrl = preferences.getString(KEY_MINUSPOND_BASE_URL, null).orEmpty(),
+            feedKey = preferences.getString(KEY_MINUSPOND_FEED_KEY, null).orEmpty(),
+            onlyProcessed = preferences.getBoolean(KEY_MINUSPOND_ONLY_PROCESSED, true),
+        )
+    }
+
+    @Synchronized
+    fun setMinusPodConfig(config: MinusPodConfig) {
+        preferences.edit {
+            putBoolean(KEY_MINUSPOND_ENABLED, config.enabled)
+            putString(KEY_MINUSPOND_BASE_URL, config.normalizedBaseUrl)
+            putString(KEY_MINUSPOND_FEED_KEY, config.feedKey.trim())
+            putBoolean(KEY_MINUSPOND_ONLY_PROCESSED, config.onlyProcessed)
+        }
+        bumpChanges()
+    }
+
     private fun bumpChanges() {
         _changes.update { it + 1L }
     }
@@ -204,5 +251,9 @@ class AdSkipPreferences(
         const val KEY_LLM_API_KEY = "llm_api_key"
         const val KEY_LLM_BASE_URL = "llm_base_url"
         const val KEY_LLM_MODEL = "llm_model"
+        const val KEY_MINUSPOND_ENABLED = "minuspod_enabled"
+        const val KEY_MINUSPOND_BASE_URL = "minuspod_base_url"
+        const val KEY_MINUSPOND_FEED_KEY = "minuspod_feed_key"
+        const val KEY_MINUSPOND_ONLY_PROCESSED = "minuspod_only_processed"
     }
 }

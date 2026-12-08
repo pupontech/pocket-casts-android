@@ -23,11 +23,13 @@ import au.com.shiftyjelly.pocketcasts.models.entity.BaseEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.UserEpisode
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanWorker
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadEpisodeWorker.Companion.WORKER_TAG
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadNotificationObserver.NotificationJob
 import au.com.shiftyjelly.pocketcasts.repositories.file.FileStorage
 import au.com.shiftyjelly.pocketcasts.repositories.file.StorageException
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
+import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.UserEpisodeManager
 import au.com.shiftyjelly.pocketcasts.servers.di.Downloads
 import au.com.shiftyjelly.pocketcasts.utils.Network
@@ -87,11 +89,13 @@ class DownloadEpisodeWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     @Downloads httpClient: Lazy<Call.Factory>,
     private val episodeManager: EpisodeManager,
+    private val podcastManager: PodcastManager,
     private val userEpisodeManager: UserEpisodeManager,
     private val fileStorage: FileStorage,
     private val progressCache: DownloadProgressCache,
     private val notificationObserver: DownloadNotificationObserver,
     private val episodeDurationFixer: EpisodeDurationFixer,
+    private val minusPodAudioResolver: MinusPodAudioResolver,
 ) : Worker(context, params) {
     private val args = inputData.toArgs()
 
@@ -129,6 +133,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
             LogBuffer.i(LogBuffer.TAG_DOWNLOAD, "Download started. Episode: ${args.episodeUuid}")
         }
         var resolvedEpisode: BaseEpisode? = null
+        var downloadedFromMinusPod = false
         val timedValue = measureTimedValue {
             try {
                 // Block the work until the state is dispatched to keep it consistent
@@ -138,6 +143,17 @@ class DownloadEpisodeWorker @AssistedInject constructor(
                 prepareForegroundNotification(episode)
 
                 episode = refreshDownloadUrlOrThrow(episode)
+                if (episode is PodcastEpisode && episode.isAudio) {
+                    val minusPodUrl = runBlocking {
+                        val podcast = podcastManager.findPodcastByUuid(episode.podcastUuid)
+                        minusPodAudioResolver.resolveAudioUrl(podcast, episode)
+                    }
+                    if (minusPodUrl != null) {
+                        LogBuffer.i(LogBuffer.TAG_DOWNLOAD, "Using MinusPod ad-free audio for episode ${args.episodeUuid}")
+                        episode = episode.copy(downloadUrl = minusPodUrl)
+                        downloadedFromMinusPod = true
+                    }
+                }
                 resolvedEpisode = episode
                 val downloadFile = getDownloadFileOrThrow(episode)
                 val tempFile = fileStorage.getOrCreatePodcastEpisodeTempFile(episode)
@@ -160,7 +176,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
         return when (val result = timedValue.value) {
             is DownloadResult.Success -> {
                 resolvedEpisode?.let { episodeDurationFixer.fixMissingDuration(it, result.file) }
-                if (resolvedEpisode?.isAudio != false) {
+                if (resolvedEpisode?.isAudio != false && !downloadedFromMinusPod) {
                     AdSkipScanWorker.enqueue(context, args.episodeUuid, result.file.path, args.podcastUuid)
                 }
                 val data = Data.Builder()
