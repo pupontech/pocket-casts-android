@@ -56,6 +56,8 @@ android {
     }
 }
 
+apply(from = "ad-skipping-app.gradle")
+
 dependencies {
     ksp(libs.dagger.hilt.compiler)
     ksp(libs.hilt.compiler)

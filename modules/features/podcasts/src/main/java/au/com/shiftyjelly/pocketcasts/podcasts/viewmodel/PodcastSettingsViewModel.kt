@@ -11,6 +11,8 @@ import au.com.shiftyjelly.pocketcasts.models.type.EpisodeDownloadStatus
 import au.com.shiftyjelly.pocketcasts.models.type.SmartRules.PodcastsRule
 import au.com.shiftyjelly.pocketcasts.models.type.TrimMode
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.PodcastAdSkipMode
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.playlist.PlaylistManager
 import au.com.shiftyjelly.pocketcasts.repositories.playlist.SmartPlaylistPreview
@@ -61,6 +63,7 @@ class PodcastSettingsViewModel @AssistedInject constructor(
     private val playbackManager: PlaybackManager,
     private val settings: Settings,
     private val eventHorizon: EventHorizon,
+    private val adSkipPreferences: AdSkipPreferences,
     @Assisted private val podcastUuid: String,
 ) : ViewModel() {
     private val podcastFlow = MutableStateFlow<Podcast?>(null)
@@ -88,9 +91,16 @@ class PodcastSettingsViewModel @AssistedInject constructor(
         playlistsFlow,
         settings.autoAddUpNextLimit.flow,
         settings.autoDownloadNewEpisodes.flow.map { it == Podcast.AUTO_DOWNLOAD_NEW_EPISODES },
-    ) { podcast, playlists, upNextLimit, isGlobalAutoDownloadEnabled ->
+        adSkipPreferences.changes.map { adSkipPreferences.getPodcastMode(podcastUuid) },
+    ) { podcast, playlists, upNextLimit, isGlobalAutoDownloadEnabled, adSkipMode ->
         if (podcast != null && playlists != null) {
-            UiState(podcast, playlists, upNextLimit, isGlobalAutoDownloadEnabled)
+            UiState(
+                podcast = podcast,
+                playlists = playlists,
+                globalUpNextLimit = upNextLimit,
+                isGlobalAutoDownloadEnabled = isGlobalAutoDownloadEnabled,
+                adSkipMode = adSkipMode,
+            )
         } else {
             null
         }
@@ -155,6 +165,11 @@ class PodcastSettingsViewModel @AssistedInject constructor(
             podcastFlow.update { it?.copy(autoAddToUpNext = mode) }
             podcastManager.updateAutoAddToUpNext(podcast, mode)
         }
+    }
+
+    fun changeAdSkipMode(mode: PodcastAdSkipMode) {
+        adSkipPreferences.setPodcastMode(podcastUuid, mode)
+        playbackManager.refreshAdSkipAnalysis()
     }
 
     fun changeAutoArchive(enable: Boolean) {
@@ -439,6 +454,7 @@ class PodcastSettingsViewModel @AssistedInject constructor(
         val playlists: List<SmartPlaylistPreview>,
         val globalUpNextLimit: Int,
         val isGlobalAutoDownloadEnabled: Boolean,
+        val adSkipMode: PodcastAdSkipMode = PodcastAdSkipMode.INHERIT,
     ) {
         val selectedPlaylists = playlists
             .filter { playlist ->

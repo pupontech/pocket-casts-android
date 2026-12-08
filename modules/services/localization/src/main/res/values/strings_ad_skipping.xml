@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="skip_detected_ad">Skip detected ad</string>
+    <string name="skip_detected_ad_with_duration">Skip detected ad (%1$s)</string>
+    <string name="ad_skip_auto_skipped_undo">Skipped ad (%1$s) · Undo</string>
+    <string name="ad_skip_auto_skipped_chapter_undo">Skipped %1$s · Undo</string>
+    <string name="ad_skip_auto_skipped_chapter_undo_generic">Skipped sponsor chapter · Undo</string>
+    <string name="ad_skip_downloading_model">Downloading ad-skip model… %1$d%%</string>
+    <string name="ad_skip_extracting_model">Preparing ad-skip model…</string>
+    <string name="ad_skip_scanning_progress">Scanning for ads… %1$d%%</string>
+    <string name="ad_skip_scanning_progress_found">Scanning for ads… %1$d%% (%2$d found)</string>
+    <string name="ad_skip_ready_next">%1$d ads detected · Next at %2$s</string>
+    <string name="ad_skip_ready_next_in">%1$d ads detected · Next at %2$s (in %3$s)</string>
+    <string name="ad_skip_ready_next_one">1 ad detected · Next at %1$s</string>
+    <string name="ad_skip_ready_next_one_in">1 ad detected · Next at %1$s (in %2$s)</string>
+    <string name="ad_skip_ready_count">%1$d ads detected</string>
+    <string name="ad_skip_ready_count_one">1 ad detected</string>
+    <string name="ad_skip_ready_none">Ad scan complete · No ads detected</string>
+    <string name="ad_skip_source_transcript">Transcript</string>
+    <string name="ad_skip_source_parakeet">Parakeet</string>
+    <string name="ad_skip_source_zipformer">Zipformer</string>
+    <string name="ad_skip_source_stream">Stream</string>
+    <string name="ad_skip_sponsor_chapters_one">Skipping 1 sponsor chapter</string>
+    <string name="ad_skip_sponsor_chapters_many">Skipping %1$d sponsor chapters</string>
+    <string name="ad_skip_failed">Ad scan unavailable: %1$s</string>
+    <string name="settings_ad_skipping_header">Ad skipping</string>
+    <string name="settings_local_ad_skip_title">Skip ads automatically</string>
+    <string name="settings_local_ad_skip_summary">Skips sponsor chapters, scans transcripts on streams, and pre-scans downloaded English episodes on-device.</string>
+    <string name="settings_local_ad_skip_model_title">Speech recognition model</string>
+    <string name="settings_local_ad_skip_model_preset_title">Speech model preset</string>
+    <string name="settings_local_ad_skip_model_not_downloaded">Not downloaded (31 MB Zipformer + VAD). Tap to download.</string>
+    <string name="settings_local_ad_skip_model_not_downloaded_sized">Not downloaded (%1$s). Tap to download.</string>
+    <string name="settings_local_ad_skip_model_downloading">Downloading speech model… %1$d%%</string>
+    <string name="settings_local_ad_skip_model_extracting">Preparing speech model…</string>
+    <string name="settings_local_ad_skip_model_installed">Downloaded and ready (31 MB Zipformer + VAD)</string>
+    <string name="settings_local_ad_skip_model_installed_sized">Downloaded and ready (%1$s)</string>
+    <string name="settings_local_ad_skip_model_failed">Download failed: %1$s. Tap to retry.</string>
+    <string name="settings_ad_skip_llm_title">AI transcript classifier</string>
+    <string name="settings_ad_skip_llm_summary">Send timestamped text transcripts (never audio) to your own AI API key for higher accuracy.</string>
+    <string name="settings_ad_skip_llm_provider_title">AI provider</string>
+    <string name="settings_ad_skip_llm_api_key_title">API key</string>
+    <string name="settings_ad_skip_llm_api_key_hint">Enter API key</string>
+    <string name="settings_ad_skip_llm_api_key_not_set">Not set</string>
+    <string name="settings_ad_skip_llm_api_key_configured">Configured (%1$s)</string>
+    <string name="settings_ad_skip_llm_model_title">Model override</string>
+    <string name="settings_ad_skip_llm_model_hint">Leave blank for provider default</string>
+    <string name="settings_ad_skip_llm_model_default">Default (%1$s)</string>
+    <string name="settings_ad_skip_llm_base_url_title">Custom HTTPS endpoint</string>
+    <string name="settings_ad_skip_llm_base_url_hint">https://example.com/v1/chat/completions</string>
+    <string name="settings_ad_skip_llm_base_url_not_set">Not set (HTTPS required)</string>
+    <string name="podcast_settings_ad_skip_title">Ad skipping</string>
+    <string name="podcast_settings_ad_skip_inherit">Use global default</string>
+    <string name="podcast_settings_ad_skip_off">Off</string>
+    <string name="podcast_settings_ad_skip_auto">Auto-skip</string>
+    <string name="ad_skip_source_sponsorskipper" translatable="false">SponsorSkipperNet v1.1</string>
+    <string name="settings_sponsorskipper_summary">Bundled offline audio detector (34.6 MiB). Analyzes downloaded episodes directly. Sponsor segments only; no transcription or API key required.</string>
+    <string name="ad_skip_source_sponsorsieve" translatable="false">SponsorSieve INT8</string>
+    <string name="settings_sponsorsieve_summary">Bundled offline transcript classifier (147 MiB). Uses episode transcripts when available, or local speech-to-text on downloaded episodes. No API key required.</string>
+    <string name="ad_skip_source_sponsorsieve_d1080" translatable="false">SponsorSieve D1080</string>
+    <string name="settings_sponsorsieve_d1080_summary">Bundled offline 7-layer block-attention distilled classifier (76 MiB), tuned for Dimensity 1080 with playhead-first streaming and silence/chapter snapping. No API key required.</string>
+    <string name="ad_skip_source_hybrid_fast" translatable="false">Hybrid Fast</string>
+    <string name="settings_hybrid_fast_summary">Bundled offline 2-stage Tiny + MiniLM-6L transcript classifier (27 MiB, 12x faster) plus SponsorSkipperNet v1.1 audio fallback (35 MiB) for downloads without transcripts. No ASR download or API key required.</string>
+</resources>

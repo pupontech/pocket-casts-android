@@ -1,0 +1,9 @@
+SponsorSieve Model Weights & Inference Attribution
+
+Model weights (Boazcohen/sponsorsieve, commit 9be56f23d866e4a542977495476d9829dbcb81dc):
+Licensed under the Apache License, Version 2.0 (based on answerdotai/ModernBERT-base).
+https://huggingface.co/Boazcohen/sponsorsieve
+
+Reference inference & span post-processing (BoazCohenJ/SponsorSieve):
+MIT License - Copyright (c) 2026 BoazCohenJ
+https://github.com/BoazCohenJ/SponsorSieve

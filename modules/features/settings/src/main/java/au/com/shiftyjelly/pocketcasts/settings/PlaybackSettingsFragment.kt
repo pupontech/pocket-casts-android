@@ -45,6 +45,9 @@ import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.images.R
 import au.com.shiftyjelly.pocketcasts.models.to.PodcastGrouping
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
+import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.settings.notification.MediaActionsFragment
@@ -100,6 +103,12 @@ class PlaybackSettingsFragment : BaseFragment() {
     @Inject lateinit var eventHorizon: EventHorizon
 
     @Inject lateinit var generatedChaptersAvailability: GeneratedChaptersAvailability
+
+    @Inject lateinit var englishAdSpeechModel: EnglishAdSpeechModel
+
+    @Inject lateinit var adSkipPreferences: AdSkipPreferences
+
+    @Inject lateinit var playbackManager: PlaybackManager
 
     @Inject @ApplicationScope
     lateinit var applicationScope: CoroutineScope
@@ -400,6 +409,15 @@ class PlaybackSettingsFragment : BaseFragment() {
                                     )
                                     settings.audioOnly.set(isAudioOnlyEnabled, updateModifiedAt = true)
                                 },
+                            )
+                        }
+
+                        SettingsItems.SETTINGS_AD_SKIPPING -> {
+                            AdSkippingSettingsSection(
+                                englishAdSpeechModel = englishAdSpeechModel,
+                                adSkipPreferences = adSkipPreferences,
+                                playbackManager = playbackManager,
+                                applicationScope = applicationScope,
                             )
                         }
 
@@ -774,6 +792,7 @@ class PlaybackSettingsFragment : BaseFragment() {
 }
 
 private enum class SettingsItems {
+    SETTINGS_AD_SKIPPING,
     SETTINGS_HEADER_DEFAULTS,
     SETTINGS_ROW_ACTION,
     SETTINGS_UP_NEXT_SWIPE,

@@ -330,6 +330,9 @@ subprojects {
                 // Fixes issue running './gradlew connectedDebugAndroidTest' with clashing testing libraries.
                 "**/attach_hotspot_windows.dll",
             )
+            // sherpa-onnx-static-link-onnxruntime ships a dynamic libonnxruntime.so only for 32-bit x86,
+            // which collides with onnxruntime-android's copy; arm64-v8a/armeabi-v7a/x86_64 do not collide.
+            packaging.jniLibs.pickFirsts += "lib/x86/libonnxruntime.so"
 
             signingConfigs {
                 maybeCreate("debug").apply {

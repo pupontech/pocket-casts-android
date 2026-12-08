@@ -1254,6 +1254,7 @@ class PlayerHeaderFragment :
         playerColors: PlayerColors,
         modifier: Modifier = Modifier,
     ) {
+        val adIntervals by viewModel.adIntervals.collectAsStateWithLifecycle()
         PlayerSeekBar(
             playbackPosition = headerData.positionMs.milliseconds,
             playbackDuration = headerData.durationMs.milliseconds,
@@ -1268,6 +1269,7 @@ class PlayerHeaderFragment :
                 viewModel.seekToMs(progressMs, onSeekComplete)
                 playbackManager.trackPlaybackSeek(progressMs, SourceView.PLAYER)
             },
+            adIntervals = adIntervals,
             modifier = modifier,
         )
     }

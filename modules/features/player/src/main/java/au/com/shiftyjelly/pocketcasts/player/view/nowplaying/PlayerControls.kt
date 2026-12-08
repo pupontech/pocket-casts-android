@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,15 +74,26 @@ fun PlayerControls(
             }
     }.observeAsState(PlayerControlsData())
 
-    Content(
-        playerColors = playerColors,
-        playerControlsData = playerControlsData,
-        onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
-        onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
-        onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
-        onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+    Column(
         modifier = modifier,
-    )
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Content(
+            playerColors = playerColors,
+            playerControlsData = playerControlsData,
+            onPlayPauseClick = { playerViewModel.onPlayPauseClicked() },
+            onSkipForwardClick = { playerViewModel.onSkipForwardClick() },
+            onSkipBackClick = { playerViewModel.onSkipBackwardClick() },
+            onSkipForwardLongPress = { playerViewModel.onSkipForwardLongClick() },
+        )
+        AdSkipBannerHost(
+            adSkipStatusFlow = playerViewModel.adSkipStatus,
+            listDataLive = playerViewModel.listDataLive,
+            playerColors = playerColors,
+            onSkipClick = { interval -> playerViewModel.skipSuggestedAd(interval) },
+            onUndoClick = { playerViewModel.undoAutoSkippedAd() },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterialApi::class)
