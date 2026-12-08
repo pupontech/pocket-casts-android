@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,8 +27,10 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AsrModelPreset
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.LlmProvider
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.MinusPodConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
@@ -40,6 +43,7 @@ import au.com.shiftyjelly.pocketcasts.localization.R as LR
 internal fun AdSkippingSettingsSection(
     englishAdSpeechModel: EnglishAdSpeechModel,
     adSkipPreferences: AdSkipPreferences,
+    minusPodAudioResolver: MinusPodAudioResolver,
     playbackManager: PlaybackManager,
     applicationScope: CoroutineScope,
     modifier: Modifier = Modifier,
@@ -49,6 +53,7 @@ internal fun AdSkippingSettingsSection(
     val modelState by englishAdSpeechModel.state.collectAsStateWithLifecycle()
     val adSkipPrefsVersion by adSkipPreferences.changes.collectAsStateWithLifecycle()
     val llmConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getLlmConfig() }
+    val minusPodConfig = remember(adSkipPrefsVersion) { adSkipPreferences.getMinusPodConfig() }
     val asrModelPreset = remember(adSkipPrefsVersion) { adSkipPreferences.getAsrModelPreset() }
 
     Column(modifier = modifier) {
@@ -94,73 +99,79 @@ internal fun AdSkippingSettingsSection(
                 ),
                 indent = false,
             )
-            return@Column
-        }
-        SettingRadioDialogRow(
-            primaryText = stringResource(LR.string.settings_local_ad_skip_model_preset_title),
-            secondaryText = asrModelPreset.displayName,
-            options = AsrModelPreset.entries,
-            savedOption = asrModelPreset,
-            optionToLocalisedString = { it.displayName },
-            onSave = { selected ->
-                adSkipPreferences.setAsrModelPreset(selected)
-                DownloadedAudioTranscriber.releaseCachedModelAsync()
-                if (isAdSkipEnabled) {
-                    applicationScope.launch {
-                        englishAdSpeechModel.ensureInstalled()
-                        playbackManager.refreshAdSkipAnalysis()
+        } else {
+            SettingRadioDialogRow(
+                primaryText = stringResource(LR.string.settings_local_ad_skip_model_preset_title),
+                secondaryText = asrModelPreset.displayName,
+                options = AsrModelPreset.entries,
+                savedOption = asrModelPreset,
+                optionToLocalisedString = { it.displayName },
+                onSave = { selected ->
+                    adSkipPreferences.setAsrModelPreset(selected)
+                    DownloadedAudioTranscriber.releaseCachedModelAsync()
+                    if (isAdSkipEnabled) {
+                        applicationScope.launch {
+                            englishAdSpeechModel.ensureInstalled()
+                            playbackManager.refreshAdSkipAnalysis()
+                        }
                     }
-                }
-            },
-            indent = false,
-        )
-        LocalAdSkippingModelStatusRow(
-            state = modelState,
-            preset = asrModelPreset,
-            onDownloadClick = {
-                applicationScope.launch {
-                    englishAdSpeechModel.ensureInstalled()
-                }
-            },
-        )
-        if (SponsorSieveClassifier.enabled) {
-            SettingRow(
-                primaryText = stringResource(
-                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
-                        LR.string.ad_skip_source_sponsorsieve_d1080
-                    } else {
-                        LR.string.ad_skip_source_sponsorsieve
-                    },
-                ),
-                secondaryText = stringResource(
-                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
-                        LR.string.settings_sponsorsieve_d1080_summary
-                    } else {
-                        LR.string.settings_sponsorsieve_summary
-                    },
-                ),
+                },
                 indent = false,
             )
-            return@Column
-        }
-        if (isAdSkipEnabled) {
-            LlmEnabledRow(
-                saved = llmConfig.enabled,
-                onSave = { enabled ->
-                    adSkipPreferences.setLlmConfig(llmConfig.copy(enabled = enabled))
+            LocalAdSkippingModelStatusRow(
+                state = modelState,
+                preset = asrModelPreset,
+                onDownloadClick = {
+                    applicationScope.launch {
+                        englishAdSpeechModel.ensureInstalled()
+                    }
                 },
             )
-            if (llmConfig.enabled) {
-                LlmConfigRows(
-                    llmConfig = llmConfig,
-                    onSelectProvider = adSkipPreferences::selectProvider,
-                    onSelectEndpoint = adSkipPreferences::selectCustomEndpoint,
-                    onSave = { config ->
-                        adSkipPreferences.setLlmConfig(config)
+            if (SponsorSieveClassifier.enabled) {
+                SettingRow(
+                    primaryText = stringResource(
+                        if (SponsorSieveClassifier.isDimensity1080Tuned) {
+                            LR.string.ad_skip_source_sponsorsieve_d1080
+                        } else {
+                            LR.string.ad_skip_source_sponsorsieve
+                        },
+                    ),
+                    secondaryText = stringResource(
+                        if (SponsorSieveClassifier.isDimensity1080Tuned) {
+                            LR.string.settings_sponsorsieve_d1080_summary
+                        } else {
+                            LR.string.settings_sponsorsieve_summary
+                        },
+                    ),
+                    indent = false,
+                )
+            } else if (isAdSkipEnabled) {
+                LlmEnabledRow(
+                    saved = llmConfig.enabled,
+                    onSave = { enabled ->
+                        adSkipPreferences.setLlmConfig(llmConfig.copy(enabled = enabled))
                     },
                 )
+                if (llmConfig.enabled) {
+                    LlmConfigRows(
+                        llmConfig = llmConfig,
+                        onSelectProvider = adSkipPreferences::selectProvider,
+                        onSelectEndpoint = adSkipPreferences::selectCustomEndpoint,
+                        onSave = { config ->
+                            adSkipPreferences.setLlmConfig(config)
+                        },
+                    )
+                }
             }
         }
+        MinusPodSettingsRows(
+            config = minusPodConfig,
+            minusPodAudioResolver = minusPodAudioResolver,
+            onSave = { updated ->
+                adSkipPreferences.setMinusPodConfig(updated)
+                minusPodAudioResolver.clearCache()
+            },
+        )
     }
 }
 
@@ -364,5 +375,99 @@ private fun LlmBaseUrlRow(
                 isSaveEnabled = { it.isBlank() || LlmConfig.isValidEndpoint(it.trim()) },
             )
         }
+    }
+}
+
+@Composable
+private fun MinusPodSettingsRows(
+    config: MinusPodConfig,
+    minusPodAudioResolver: MinusPodAudioResolver,
+    onSave: (MinusPodConfig) -> Unit,
+) {
+    var showUrlDialog by remember { mutableStateOf(false) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    var testStatus by remember(config.baseUrl, config.feedKey) { mutableStateOf<MinusPodAudioResolver.TestResult?>(null) }
+    var isTesting by remember { mutableStateOf(false) }
+    val runningText = stringResource(LR.string.settings_minuspod_test_running)
+    val idleText = stringResource(LR.string.settings_minuspod_test_idle)
+    val scope = rememberCoroutineScope()
+
+    Column {
+        SettingRow(
+            primaryText = stringResource(LR.string.settings_minuspod_title),
+            secondaryText = stringResource(LR.string.settings_minuspod_summary),
+            toggle = SettingRowToggle.Switch(checked = config.enabled),
+            modifier = Modifier.toggleable(value = config.enabled, role = Role.Switch) {
+                onSave(config.copy(enabled = !config.enabled))
+            },
+            indent = false,
+        )
+
+        if (!config.enabled) return@Column
+
+        SettingRow(
+            primaryText = stringResource(LR.string.settings_minuspod_base_url_title),
+            secondaryText = config.normalizedBaseUrl.ifBlank {
+                stringResource(LR.string.settings_minuspod_base_url_not_set)
+            },
+            modifier = Modifier.clickable { showUrlDialog = true },
+            indent = false,
+        ) {
+            if (showUrlDialog) {
+                FormFieldDialog(
+                    title = stringResource(LR.string.settings_minuspod_base_url_title),
+                    placeholder = stringResource(LR.string.settings_minuspod_base_url_hint),
+                    initialValue = config.baseUrl,
+                    keyboardType = KeyboardType.Uri,
+                    onConfirm = { value -> onSave(config.copy(baseUrl = value.trim())) },
+                    onDismissRequest = { showUrlDialog = false },
+                    isSaveEnabled = { it.isBlank() || MinusPodConfig.isValidBaseUrl(it.trim()) },
+                )
+            }
+        }
+
+        SettingRow(
+            primaryText = stringResource(LR.string.settings_minuspod_feed_key_title),
+            secondaryText = if (config.maskedFeedKey.isNotEmpty()) {
+                stringResource(LR.string.settings_minuspod_feed_key_configured, config.maskedFeedKey)
+            } else {
+                stringResource(LR.string.settings_minuspod_feed_key_not_set)
+            },
+            modifier = Modifier.clickable { showKeyDialog = true },
+            indent = false,
+        ) {
+            if (showKeyDialog) {
+                FormFieldDialog(
+                    title = stringResource(LR.string.settings_minuspod_feed_key_title),
+                    placeholder = stringResource(LR.string.settings_minuspod_feed_key_hint),
+                    initialValue = config.feedKey,
+                    keyboardType = KeyboardType.Text,
+                    onConfirm = { value -> onSave(config.copy(feedKey = value.trim())) },
+                    onDismissRequest = { showKeyDialog = false },
+                    isSaveEnabled = { true },
+                )
+            }
+        }
+
+        SettingRow(
+            primaryText = stringResource(LR.string.settings_minuspod_test_title),
+            secondaryText = when (val status = testStatus) {
+                is MinusPodAudioResolver.TestResult.Success -> stringResource(LR.string.settings_minuspod_test_success, status.feedCount)
+                MinusPodAudioResolver.TestResult.Failure -> stringResource(LR.string.settings_minuspod_test_failure)
+                null -> if (isTesting) runningText else idleText
+            },
+            modifier = Modifier.clickable(enabled = !isTesting) {
+                isTesting = true
+                testStatus = null
+                scope.launch {
+                    try {
+                        testStatus = minusPodAudioResolver.testConnection(config)
+                    } finally {
+                        isTesting = false
+                    }
+                }
+            },
+            indent = false,
+        )
     }
 }

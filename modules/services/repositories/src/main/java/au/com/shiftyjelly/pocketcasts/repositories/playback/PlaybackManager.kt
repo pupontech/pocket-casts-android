@@ -503,6 +503,10 @@ open class PlaybackManager @Inject constructor(
     private suspend fun applyStreamOverride(episode: BaseEpisode) {
         episode.overrideStreamUrl = null
         episode.overrideStreamContentType = null
+        if (adSkipController.applyMinusPodStreamOverride(episode, castManager.isConnected())) {
+            _streamHlsAvailable.value = false
+            return
+        }
         // Stream the first HLS alternate enclosure when streaming is on, or when the episode is HLS-only.
         val hlsUrl = alternateEnclosureManager.findForEpisode(episode.uuid).firstHlsStreamUrl()
         _streamHlsAvailable.value = hlsUrl != null
@@ -2021,6 +2025,7 @@ open class PlaybackManager @Inject constructor(
             }
         }
 
+        if (adSkipController.isMinusPodAudio(episode)) return
         val playerDurationSecs = durationMs.toDouble() / 1000.0
         episodeManager.updateDurationBlocking(episode, playerDurationSecs, true)
     }

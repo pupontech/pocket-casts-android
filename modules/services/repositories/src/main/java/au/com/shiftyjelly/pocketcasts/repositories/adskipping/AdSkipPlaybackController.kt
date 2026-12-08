@@ -8,6 +8,7 @@ import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackState
 import au.com.shiftyjelly.pocketcasts.repositories.playback.Player
@@ -15,6 +16,7 @@ import au.com.shiftyjelly.pocketcasts.utils.AppPlatform
 import au.com.shiftyjelly.pocketcasts.utils.Util
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
+import au.com.shiftyjelly.pocketcasts.utils.log.LogBuffer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -47,6 +49,7 @@ class AdSkipPlaybackController @Inject constructor(
     @ApplicationScope private val applicationScope: CoroutineScope,
     private val adSkipAnalysis: AdSkipAnalysis,
     private val adSkipPreferences: AdSkipPreferences,
+    private val minusPodAudioResolver: MinusPodAudioResolver,
 ) {
     interface Host {
         val playbackScope: CoroutineScope
@@ -88,6 +91,9 @@ class AdSkipPlaybackController @Inject constructor(
 
     @Volatile
     private var wasFeatureEnabled: Boolean = FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)
+
+    @Volatile
+    private var activeMinusPodStreamUuid: String? = null
 
     internal var releaseCachedModel: () -> Unit = {
         DownloadedAudioTranscriber.releaseCachedModelAsync()
@@ -162,6 +168,9 @@ class AdSkipPlaybackController @Inject constructor(
     }
 
     fun onEpisodeChanged(episodeUuid: String) {
+        if (activeMinusPodStreamUuid != episodeUuid) {
+            activeMinusPodStreamUuid = null
+        }
         observedChaptersEpisodeUuid = episodeUuid
         latestRawChapters = Chapters()
         chapterSuggestions = emptyList()
@@ -171,10 +180,37 @@ class AdSkipPlaybackController @Inject constructor(
         recentChapterUndo.value = null
     }
 
+    /**
+     * Resolves an optional MinusPod ad-free stream URL for [episode] and records that this stream
+     * is already ad-free so original-timeline ad-skip intervals are never applied to it.
+     */
+    suspend fun applyMinusPodStreamOverride(episode: BaseEpisode, isCastConnected: Boolean): Boolean {
+        if (activeMinusPodStreamUuid == episode.uuid) {
+            activeMinusPodStreamUuid = null
+        }
+        if (isCastConnected || Util.getAppPlatform(application) != AppPlatform.Phone) return false
+        val resolved = minusPodAudioResolver.resolveStreamAudio(episode) ?: return false
+        LogBuffer.i(LogBuffer.TAG_PLAYBACK, "Streaming MinusPod ad-free audio for episode ${episode.uuid}")
+        episode.overrideStreamUrl = resolved.url
+        episode.overrideStreamContentType = resolved.mimeType
+        activeMinusPodStreamUuid = episode.uuid
+        return true
+    }
+
+    fun isMinusPodAudio(episode: BaseEpisode?): Boolean {
+        return episode != null && episode.uuid == activeMinusPodStreamUuid
+    }
+
     @Synchronized
     fun applySponsorChapters(chapters: Chapters): Chapters {
         latestRawChapters = chapters
         val currentEpisode = host?.getCurrentEpisode()
+        if (isMinusPodAudio(currentEpisode)) {
+            chapterSuggestions = emptyList()
+            activeSponsorChapterRanges = emptyList()
+            sponsorChapterCount.value = 0
+            return Chapters()
+        }
         val auto = isAutoSkipEnabledFor(currentEpisode)
         val sponsorList = if (isAdSkipEnabledFor(currentEpisode)) {
             SponsorChapterDetector.sponsorChapters(chapters)
@@ -223,6 +259,7 @@ class AdSkipPlaybackController @Inject constructor(
 
     /** A manual deselection follows the normal player behavior. A generated one must still be authorized at seek time. */
     fun shouldSkipDeselectedChapter(chapter: Chapter, skippedFromMs: Long): Boolean {
+        if (isMinusPodAudio(host?.getCurrentEpisode())) return false
         val raw = latestRawChapters.firstOrNull { it.index == chapter.index && it.startTime == chapter.startTime } ?: return false
         if (!raw.selected) return true
         val currentHost = host ?: return false
@@ -278,6 +315,36 @@ class AdSkipPlaybackController @Inject constructor(
         val currentPlayer = currentHost.currentPlayer()
         if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
             wasFeatureEnabled = true
+        }
+        if (isMinusPodAudio(episode)) {
+            currentHost.reapplyChapters(latestRawChapters)
+            adSkipAnalysisJob?.cancel()
+            fingerprintObserverJob?.cancel()
+            chapterSuggestions = emptyList()
+            activeSponsorChapterRanges = emptyList()
+            sponsorChapterCount.value = 0
+            val generation = adSkipGeneration.incrementAndGet()
+            adSkipState.value = if (
+                Util.getAppPlatform(application) == AppPlatform.Phone &&
+                !isCastConnected &&
+                episode.isAudio &&
+                currentPlayer?.isRemote == false
+            ) {
+                AdSkipState(
+                    episodeUuid = episode.uuid,
+                    filePath = episode.downloadedFilePath,
+                    player = currentPlayer,
+                    fileLength = 0L,
+                    fileLastModified = 0L,
+                    generation = generation,
+                    classifierSignature = "minuspod",
+                    phase = AdSkipPhase.Ready,
+                    scanSource = AdSkipScanSource.MINUS_POD,
+                )
+            } else {
+                null
+            }
+            return
         }
         if (!isAdSkipEnabledFor(episode) ||
             Util.getAppPlatform(application) != AppPlatform.Phone ||
@@ -551,6 +618,7 @@ class AdSkipPlaybackController @Inject constructor(
         allowAutoSkip: Boolean = true,
     ) {
         val currentHost = host ?: return
+        if (isMinusPodAudio(episode)) return
         if (FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) {
             wasFeatureEnabled = true
         }

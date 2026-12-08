@@ -42,6 +42,7 @@ enum class AdSkipScanSource {
     SPONSOR_SKIPPER,
     SPONSOR_SIEVE,
     STREAM,
+    MINUS_POD,
 }
 
 /** Live player-facing status for on-device ad skipping on the active episode. */
