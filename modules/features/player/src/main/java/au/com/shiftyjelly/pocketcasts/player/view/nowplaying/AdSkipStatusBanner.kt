@@ -224,6 +224,10 @@ internal fun AdSkipStatusBanner(
                 null
             }
             val baseText = when {
+                status.adCount == 0 && status.scanSource == AdSkipScanSource.MINUS_POD -> {
+                    stringResource(LR.string.ad_skip_minuspod_active)
+                }
+
                 status.adCount == 0 -> stringResource(LR.string.ad_skip_ready_none)
 
                 status.adCount == 1 && nextAdStartMs != null && nextAdCountdownLabel != null -> stringResource(
@@ -274,6 +278,12 @@ internal fun AdSkipStatusBanner(
                 )
 
                 AdSkipScanSource.STREAM -> stringResource(LR.string.ad_skip_source_stream)
+
+                AdSkipScanSource.MINUS_POD -> if (status.adCount == 0) {
+                    null
+                } else {
+                    stringResource(LR.string.ad_skip_source_minuspod)
+                }
             }
             AdSkipStatusLabel(
                 text = formatReadyBannerText(baseText, sourceLabel),
