@@ -13,6 +13,7 @@ import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
@@ -49,6 +50,7 @@ internal class SponsorInference(
     suspend fun infer(
         pcm: File,
         onProgress: (Int) -> Unit,
+        shouldYield: () -> Boolean = { false },
     ): List<AdSkipInterval> {
         val sampleCount = pcm.length() / Float.SIZE_BYTES
         val duration = sampleCount.toDouble() / SAMPLE_RATE
@@ -65,6 +67,7 @@ internal class SponsorInference(
             var start = 0.0
             while (start < duration) {
                 currentCoroutineContext().ensureActive()
+                if (shouldYield()) throw CancellationException("SponsorSkipperNet inference yielded")
                 var end = minOf(duration, start + 30)
                 if (duration - end in 0.000001..5.999999) end = duration
                 val sampleStart = Math.rint(maxOf(0.0, start - 2) * SAMPLE_RATE).toLong()
@@ -112,6 +115,7 @@ internal class SponsorInference(
         val starts = headWindowStarts(steps)
         for ((index, start) in starts.withIndex()) {
             currentCoroutineContext().ensureActive()
+            if (shouldYield()) throw CancellationException("SponsorSkipperNet head yielded")
             val end = minOf(steps, start + 4800)
             val length = end - start
             val values = score(

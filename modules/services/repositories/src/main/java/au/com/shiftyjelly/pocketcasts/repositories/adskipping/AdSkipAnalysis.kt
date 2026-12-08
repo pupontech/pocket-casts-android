@@ -179,8 +179,10 @@ class AdSkipAnalysis @Inject constructor(
         onPartialIntervals: (List<AdSkipInterval>) -> Unit = {},
         excludedRangesMs: List<LongRange> = emptyList(),
     ): FastAdAnalysisResult = withContext(Dispatchers.IO) {
-        // This experimental build evaluates the actual downloaded audio, without ASR or cloud calls.
-        if (SponsorSkipperAudio.enabled) {
+        // Audio-only SponsorSkipperNet builds evaluate the downloaded audio directly without transcripts.
+        // Hybrid Fast builds keep fast show-notes + transcript analysis and use SponsorSkipperNet only
+        // when a downloaded episode lacks a full transcript.
+        if (SponsorSkipperAudio.audioOnlyMode) {
             return@withContext FastAdAnalysisResult(emptyList(), false, false, false)
         }
         val showNotesSponsorIntervals = if (!podcastUuid.isNullOrBlank()) {
@@ -651,14 +653,18 @@ class AdSkipAnalysis @Inject constructor(
             }
         }
 
+        val shouldYieldScan: () -> Boolean = {
+            background && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure())
+        }
         var sponsorSkipperFallback = false
         if (SponsorSkipperAudio.enabled) {
             val detected = runCatching {
-                SponsorSkipperAudio.classify(context, file, ::reportProgress)
+                SponsorSkipperAudio.classify(context, file, ::reportProgress, shouldYield = shouldYieldScan)
             }.onFailure {
                 if (it is CancellationException) throw it
-                if (!model.isInstalled()) throw it
-                Timber.w(it, "SponsorSkipperNet classification failed; falling back to local ASR + rules")
+                // EnglishAdSpeechModel delegates to SponsorSkipper when SponsorSkipperAudio is enabled,
+                // so ASR is unavailable; rethrow cleanly rather than reporting a false "No ads detected".
+                throw it
             }.getOrNull()
             if (detected != null) {
                 currentCoroutineContext().ensureActive()
@@ -733,9 +739,6 @@ class AdSkipAnalysis @Inject constructor(
         )
 
         val classifyStart = System.nanoTime()
-        val shouldYieldScan: () -> Boolean = {
-            background && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure())
-        }
         val sponsorSieveDetected = if (SponsorSieveClassifier.enabled) {
             runCatching {
                 runSponsorSieve(

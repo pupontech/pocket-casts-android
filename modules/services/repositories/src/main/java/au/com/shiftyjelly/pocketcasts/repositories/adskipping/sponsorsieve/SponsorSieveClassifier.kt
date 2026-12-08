@@ -28,14 +28,17 @@ import timber.log.Timber
  * Dimensity 1080 build (`-PsponsorSieveD1080=true`), with 60-second idle session unloading.
  */
 object SponsorSieveClassifier {
-    val enabled: Boolean get() = BuildConfig.SPONSOR_SIEVE_INT8 || BuildConfig.SPONSOR_SIEVE_D1080
-    val isDimensity1080Tuned: Boolean get() = BuildConfig.SPONSOR_SIEVE_D1080
+    val enabled: Boolean get() = BuildConfig.SPONSOR_SIEVE_INT8 ||
+        BuildConfig.SPONSOR_SIEVE_D1080 ||
+        BuildConfig.SPONSOR_HYBRID_FAST
+    val isDimensity1080Tuned: Boolean get() = BuildConfig.SPONSOR_SIEVE_D1080 || BuildConfig.SPONSOR_HYBRID_FAST
+    val isHybridFast: Boolean get() = BuildConfig.SPONSOR_HYBRID_FAST
 
     val VERSION: String
-        get() = if (isDimensity1080Tuned) {
-            "sponsorsieve-d1080-7lv4-blk-s768-th60-r2"
-        } else {
-            "sponsorsieve-int8-9be56f2-ad050-min20"
+        get() = when {
+            isHybridFast -> FastBertHybridClassifier.VERSION
+            BuildConfig.SPONSOR_SIEVE_D1080 -> "sponsorsieve-d1080-7lv4-blk-s768-th60-r2"
+            else -> "sponsorsieve-int8-9be56f2-ad050-min20"
         }
 
     private val assetFolder: String
@@ -97,6 +100,19 @@ object SponsorSieveClassifier {
         onPartialIntervals: ((List<AdSkipInterval>) -> Unit)? = null,
         shouldYield: () -> Boolean = { false },
     ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
+        if (isHybridFast) {
+            return@withContext FastBertHybridClassifier.classify(
+                context = context,
+                segments = segments,
+                silenceRangesMs = silenceRangesMs,
+                startHintMs = startHintMs,
+                excludedRangesMs = excludedRangesMs,
+                chapterBoundariesMs = chapterBoundariesMs,
+                onProgress = onProgress,
+                onPartialIntervals = onPartialIntervals,
+                shouldYield = shouldYield,
+            )
+        }
         if (shouldYield()) throw CancellationException("SponsorSieve scan yielded")
         val tuned = isDimensity1080Tuned
         // Benchmark-selected coarse utterance decoding outperformed fine phrase decoding on the
@@ -109,6 +125,19 @@ object SponsorSieveClassifier {
             inferWordGapSilences(segments)
         }
         classifyMutex.withLock {
+            if (isHybridFast) {
+                return@withContext FastBertHybridClassifier.classify(
+                    context = context,
+                    segments = segments,
+                    silenceRangesMs = silenceRangesMs,
+                    startHintMs = startHintMs,
+                    excludedRangesMs = excludedRangesMs,
+                    chapterBoundariesMs = chapterBoundariesMs,
+                    onProgress = onProgress,
+                    onPartialIntervals = onPartialIntervals,
+                    shouldYield = shouldYield,
+                )
+            }
             if (shouldYield()) throw CancellationException("SponsorSieve scan yielded")
             val directory = modelDirectory(context)
             val engine = getOrCreateEngineLocked(directory)
@@ -149,6 +178,9 @@ object SponsorSieveClassifier {
     }
 
     fun releaseCachedModelAsync() {
+        if (isHybridFast) {
+            FastBertHybridClassifier.releaseCachedModelAsync()
+        }
         idleScope.launch {
             classifyMutex.withLock {
                 idleUnloadJob?.cancel()
@@ -244,6 +276,9 @@ internal suspend fun installSponsorSieveFiles(
     for ((name, expected) in hashes) {
         currentCoroutineContext().ensureActive()
         val target = File(directory, name)
+        target.parentFile?.let { parent ->
+            check(parent.isDirectory || parent.mkdirs()) { "Cannot create SponsorSieve directory: ${parent.name}" }
+        }
         if (target.isFile && digest(target) == expected) continue
         val staged = File(directory, "$name.part")
         try {

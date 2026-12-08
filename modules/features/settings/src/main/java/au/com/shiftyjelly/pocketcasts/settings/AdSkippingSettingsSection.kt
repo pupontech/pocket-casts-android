@@ -78,8 +78,20 @@ internal fun AdSkippingSettingsSection(
         )
         if (SponsorSkipperAudio.enabled) {
             SettingRow(
-                primaryText = stringResource(LR.string.ad_skip_source_sponsorskipper),
-                secondaryText = stringResource(LR.string.settings_sponsorskipper_summary),
+                primaryText = stringResource(
+                    if (SponsorSieveClassifier.isHybridFast) {
+                        LR.string.ad_skip_source_hybrid_fast
+                    } else {
+                        LR.string.ad_skip_source_sponsorskipper
+                    },
+                ),
+                secondaryText = stringResource(
+                    if (SponsorSieveClassifier.isHybridFast) {
+                        LR.string.settings_hybrid_fast_summary
+                    } else {
+                        LR.string.settings_sponsorskipper_summary
+                    },
+                ),
                 indent = false,
             )
             return@Column

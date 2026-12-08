@@ -5,21 +5,25 @@ import java.security.MessageDigest
 def sponsorSkipperEnabled = providers.gradleProperty("sponsorSkipperV11").orNull == "true"
 def sponsorSieveEnabled = providers.gradleProperty("sponsorSieveInt8").orNull == "true"
 def sponsorSieveD1080Enabled = providers.gradleProperty("sponsorSieveD1080").orNull == "true"
-def enabledCount = [sponsorSkipperEnabled, sponsorSieveEnabled, sponsorSieveD1080Enabled].count { it }
+def sponsorHybridFastEnabled = providers.gradleProperty("sponsorHybridFast").orNull == "true"
+def enabledCount = [sponsorSkipperEnabled, sponsorSieveEnabled, sponsorSieveD1080Enabled, sponsorHybridFastEnabled].count { it }
 if (enabledCount > 1) {
     throw new GradleException(
-        "Enable at most one of -PsponsorSkipperV11=true, -PsponsorSieveInt8=true, or -PsponsorSieveD1080=true."
+        "Enable at most one of -PsponsorSkipperV11=true, -PsponsorSieveInt8=true, -PsponsorSieveD1080=true, or -PsponsorHybridFast=true."
     )
 }
+def bundleSponsorSkipper = sponsorSkipperEnabled || sponsorHybridFastEnabled
 
 def sponsorSkipperAssets = layout.buildDirectory.dir("generated/sponsorskipper-assets")
 def sponsorSieveAssets = layout.buildDirectory.dir("generated/sponsorsieve-assets")
 def sponsorSieveD1080Assets = layout.buildDirectory.dir("generated/sponsorsieve-d1080-assets")
+def sponsorHybridFastAssets = layout.buildDirectory.dir("generated/sponsorsieve-hybrid-fast-assets")
 
 tasks.withType(Test).configureEach {
     systemProperty("sponsorskipper.modelDir", sponsorSkipperAssets.get().dir("sponsorskipper-v1.1").asFile.absolutePath)
     systemProperty("sponsorsieve.modelDir", sponsorSieveAssets.get().dir("sponsorsieve-int8").asFile.absolutePath)
     systemProperty("sponsorsieve.d1080ModelDir", sponsorSieveD1080Assets.get().dir("sponsorsieve-d1080-7l").asFile.absolutePath)
+    systemProperty("sponsorsieve.hybridFastModelDir", sponsorHybridFastAssets.get().dir("sponsorsieve-hybrid-fast").asFile.absolutePath)
 }
 
 android {
@@ -31,8 +35,9 @@ android {
         buildConfigField("boolean", "SPONSOR_SKIPPER_V1_1", sponsorSkipperEnabled.toString())
         buildConfigField("boolean", "SPONSOR_SIEVE_INT8", sponsorSieveEnabled.toString())
         buildConfigField("boolean", "SPONSOR_SIEVE_D1080", sponsorSieveD1080Enabled.toString())
+        buildConfigField("boolean", "SPONSOR_HYBRID_FAST", sponsorHybridFastEnabled.toString())
     }
-    if (sponsorSkipperEnabled) {
+    if (bundleSponsorSkipper) {
         sourceSets.getByName("main").assets.srcDir(sponsorSkipperAssets.get().asFile)
     }
     if (sponsorSieveEnabled) {
@@ -40,6 +45,9 @@ android {
     }
     if (sponsorSieveD1080Enabled) {
         sourceSets.getByName("main").assets.srcDir(sponsorSieveD1080Assets.get().asFile)
+    }
+    if (sponsorHybridFastEnabled) {
+        sourceSets.getByName("main").assets.srcDir(sponsorHybridFastAssets.get().asFile)
     }
 }
 
@@ -80,7 +88,7 @@ abstract class VerifyModelFilesTask extends DefaultTask {
     }
 }
 
-if (sponsorSkipperEnabled) {
+if (bundleSponsorSkipper) {
     def verifyModels = tasks.register("verifySponsorSkipperModels", VerifyModelFilesTask) {
         modelDirectory.set(sponsorSkipperAssets.map { it.dir("sponsorskipper-v1.1") })
         expectedHashes.set([
@@ -121,4 +129,20 @@ if (sponsorSieveD1080Enabled) {
         label.set("SponsorSieve D1080")
     }
     tasks.named("preBuild").configure { dependsOn(verifySieveD1080Models) }
+}
+
+if (sponsorHybridFastEnabled) {
+    def verifyHybridFastModels = tasks.register("verifySponsorHybridFastModels", VerifyModelFilesTask) {
+        modelDirectory.set(sponsorHybridFastAssets.map { it.dir("sponsorsieve-hybrid-fast") })
+        expectedHashes.set([
+            "tiny/model_int8.onnx": "04367aa47be3499b60b73133bc8b5dc5cfa086fc5cef92aa601ca80181cb3e15",
+            "tiny/config.json": "a1d61994951da3c3b83ceb48187b0afc8b7cd42b5cc0ce1218d48c0ef8c966db",
+            "minilm6l/model_int8.onnx": "7406ec05876d588e624d2c2a4f17f22f1241ff66542eed3c85f5741d0a6bdba0",
+            "minilm6l/config.json": "4b0357fb7beb59cd6df61b753838cebad44c9a7ed0e7f8b5525807c5fcca73b5",
+            "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        ])
+        missingMessage.set("Run python scripts/sponsorsieve/prepare_models.py --variant hybrid-fast --source-dir <models_dir> first")
+        label.set("SponsorHybridFast")
+    }
+    tasks.named("preBuild").configure { dependsOn(verifyHybridFastModels) }
 }
