@@ -24,6 +24,24 @@ VARIANTS = {
             "config.json": "919f06a5424f6a5aaef587155f71333a2accd4f7ae6ac57f0c4971ff7a08688a",
         },
     ),
+    "hybrid-fast": (
+        "modules/services/repositories/build/generated/sponsorsieve-hybrid-fast-assets/sponsorsieve-hybrid-fast",
+        {
+            "tiny/model_int8.onnx": "04367aa47be3499b60b73133bc8b5dc5cfa086fc5cef92aa601ca80181cb3e15",
+            "tiny/config.json": "a1d61994951da3c3b83ceb48187b0afc8b7cd42b5cc0ce1218d48c0ef8c966db",
+            "minilm6l/model_int8.onnx": "7406ec05876d588e624d2c2a4f17f22f1241ff66542eed3c85f5741d0a6bdba0",
+            "minilm6l/config.json": "4b0357fb7beb59cd6df61b753838cebad44c9a7ed0e7f8b5525807c5fcca73b5",
+            "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        },
+    ),
+}
+
+HYBRID_FAST_SOURCE_MAP = {
+    "tiny/model_int8.onnx": "fast-bert-tiny-v1/model_int8.onnx",
+    "tiny/config.json": "fast-bert-tiny-v1/config.json",
+    "minilm6l/model_int8.onnx": "fast-minilm-6l-v1/model_int8.onnx",
+    "minilm6l/config.json": "fast-minilm-6l-v1/config.json",
+    "tokenizer.json": "fast-minilm-6l-v1/tokenizer.json",
 }
 
 
@@ -52,11 +70,13 @@ def main():
     total = 0
     for name, expected in files.items():
         dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.is_file() or sha256_file(dest) != expected:
             staged = dest.with_suffix(dest.suffix + ".part")
             try:
                 if args.source_dir:
-                    shutil.copyfile(args.source_dir / name, staged)
+                    src_rel = HYBRID_FAST_SOURCE_MAP.get(name, name) if args.variant == "hybrid-fast" else name
+                    shutil.copyfile(args.source_dir / src_rel, staged)
                 elif args.variant == "base":
                     url = f"https://huggingface.co/Boazcohen/sponsorsieve/resolve/{COMMIT}/{name}"
                     with urllib.request.urlopen(url, timeout=300) as response, staged.open("wb") as output:

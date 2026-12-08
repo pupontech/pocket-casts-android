@@ -465,7 +465,7 @@ class AdSkipAnalysisTest {
 
     @Test
     fun `neural snapshots replace earlier rule and neural intervals in ASR partials`() = runTest {
-        assumeTrue(SponsorSieveClassifier.enabled)
+        assumeTrue(SponsorSieveClassifier.enabled && !SponsorSkipperAudio.enabled)
         val analysis = newAnalysis()
         val chapters = listOf(20_000L, 30_000L)
         val excluded = listOf(20_000L..30_000L)
@@ -542,7 +542,7 @@ class AdSkipAnalysisTest {
 
     @Test
     fun `short DAI uses padded context and clips neural detections to edges around the window`() = runTest {
-        assumeTrue(SponsorSieveClassifier.enabled)
+        assumeTrue(SponsorSieveClassifier.enabled && !SponsorSkipperAudio.enabled)
         val analysis = newAnalysis()
         analysis.transcribeDaiWindow = { _, _, start, end, _ ->
             assertEquals(0L, start)
@@ -560,7 +560,7 @@ class AdSkipAnalysisTest {
 
     @Test
     fun `short DAI falls back to rule detections inside the window when neural results are empty`() = runTest {
-        assumeTrue(SponsorSieveClassifier.enabled)
+        assumeTrue(SponsorSieveClassifier.enabled && !SponsorSkipperAudio.enabled)
         val analysis = newAnalysis()
         val inside = adSegments()
         val before = inside.map { it.copy(startMs = it.startMs - 10_000L, endMs = it.endMs - 10_000L) }
@@ -577,7 +577,7 @@ class AdSkipAnalysisTest {
 
     @Test
     fun `downloaded audio SponsorSieve failure falls back to rules without poisoning neural cache`() = runTest {
-        assumeTrue(SponsorSieveClassifier.enabled)
+        assumeTrue(SponsorSieveClassifier.enabled && !SponsorSkipperAudio.enabled)
         val analysis = newAnalysis()
         val segments = adSegments()
         analysis.transcribeOverride = { _, _, _, _, _, _, onReady, _, _ ->

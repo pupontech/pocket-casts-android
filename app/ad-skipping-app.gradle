@@ -23,7 +23,9 @@ android {
 
     buildTypes {
         named("debugProd") {
-            if (providers.gradleProperty("sponsorSkipperV11").orNull == "true") {
+            if (providers.gradleProperty("sponsorHybridFast").orNull == "true") {
+                versionNameSuffix = "-Hybrid-Fast"
+            } else if (providers.gradleProperty("sponsorSkipperV11").orNull == "true") {
                 versionNameSuffix = "-SponsorSkipperNet-v1.1"
             } else if (providers.gradleProperty("sponsorSieveD1080").orNull == "true") {
                 versionNameSuffix = "-SponsorSieve-D1080"

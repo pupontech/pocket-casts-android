@@ -266,10 +266,10 @@ internal fun AdSkipStatusBanner(
                 AdSkipScanSource.SPONSOR_SKIPPER -> stringResource(LR.string.ad_skip_source_sponsorskipper)
 
                 AdSkipScanSource.SPONSOR_SIEVE -> stringResource(
-                    if (SponsorSieveClassifier.isDimensity1080Tuned) {
-                        LR.string.ad_skip_source_sponsorsieve_d1080
-                    } else {
-                        LR.string.ad_skip_source_sponsorsieve
+                    when {
+                        SponsorSieveClassifier.isHybridFast -> LR.string.ad_skip_source_hybrid_fast
+                        SponsorSieveClassifier.isDimensity1080Tuned -> LR.string.ad_skip_source_sponsorsieve_d1080
+                        else -> LR.string.ad_skip_source_sponsorsieve
                     },
                 )
 

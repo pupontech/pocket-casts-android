@@ -7,6 +7,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +23,8 @@ import timber.log.Timber
 
 /** Build-time opt-in to the bundled, pinned SponsorSkipperNet v1.1 audio-only detector. */
 object SponsorSkipperAudio {
-    val enabled: Boolean get() = BuildConfig.SPONSOR_SKIPPER_V1_1
+    val enabled: Boolean get() = BuildConfig.SPONSOR_SKIPPER_V1_1 || BuildConfig.SPONSOR_HYBRID_FAST
+    val audioOnlyMode: Boolean get() = BuildConfig.SPONSOR_SKIPPER_V1_1 && !BuildConfig.SPONSOR_HYBRID_FAST
     const val VERSION = "sponsorskipper-v1.1-9ebce61-decoder1-sponsor085"
     private const val IDLE_UNLOAD_MS = 60_000L
     private val installMutex = Mutex()
@@ -125,14 +127,17 @@ object SponsorSkipperAudio {
         context: Context,
         file: File,
         onProgress: (Int) -> Unit,
+        shouldYield: () -> Boolean = { false },
     ): List<AdSkipInterval> = withContext(Dispatchers.IO) {
+        if (shouldYield()) throw CancellationException("SponsorSkipperNet scan yielded")
         scanMutex.withLock {
+            if (shouldYield()) throw CancellationException("SponsorSkipperNet scan yielded")
             val directory = modelDirectory(context)
             val pcm = File.createTempFile("sponsorskipper-", ".pcm", context.cacheDir)
             val started = System.nanoTime()
             try {
-                val samples = SponsorAudioDecoder.decode(file, pcm, onProgress)
-                val intervals = inferenceCache.withModel(directory) { it.infer(pcm, onProgress) }
+                val samples = SponsorAudioDecoder.decode(file, pcm, onProgress, shouldYield)
+                val intervals = inferenceCache.withModel(directory) { it.infer(pcm, onProgress, shouldYield) }
                 Timber.i(
                     "SponsorSkipperNet v1.1: %.1fs audio, %.1fs CPU scan, %d sponsor intervals",
                     samples / 16000.0,

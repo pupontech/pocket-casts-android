@@ -82,7 +82,9 @@ class SponsorSkipperParityTest {
             // Two encoder windows, including a merged short tail. Silence must not produce sponsor skips.
             pcm.outputStream().use { output -> repeat(66) { output.write(ByteArray(16000 * 4)) } }
             val progress = mutableListOf<Int>()
-            val intervals = SponsorInference(File(path)).use { it.infer(pcm) { percent -> progress += percent } }
+            val intervals = SponsorInference(File(path)).use {
+                it.infer(pcm, onProgress = { percent -> progress += percent })
+            }
             assertTrue(intervals.isEmpty())
             assertTrue(progress.isNotEmpty())
             assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })

@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -20,6 +21,7 @@ internal object SponsorAudioDecoder {
         file: File,
         target: File,
         onProgress: (Int) -> Unit,
+        shouldYield: () -> Boolean = { false },
     ): Long {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -51,6 +53,7 @@ internal object SponsorAudioDecoder {
             BufferedOutputStream(FileOutputStream(target), PCM_BUFFER_BYTES).use { output ->
                 while (!outputDone) {
                     currentCoroutineContext().ensureActive()
+                    if (shouldYield()) throw CancellationException("SponsorSkipperNet decode yielded")
                     check(System.nanoTime() - lastOutputNs < 30_000_000_000L) { "Audio decoder stalled" }
                     if (!inputDone) {
                         val index = decoder.dequeueInputBuffer(5_000)

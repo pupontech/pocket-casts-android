@@ -58,4 +58,6 @@
     <string name="settings_sponsorsieve_summary">Bundled offline transcript classifier (147 MiB). Uses episode transcripts when available, or local speech-to-text on downloaded episodes. No API key required.</string>
     <string name="ad_skip_source_sponsorsieve_d1080" translatable="false">SponsorSieve D1080</string>
     <string name="settings_sponsorsieve_d1080_summary">Bundled offline 7-layer block-attention distilled classifier (76 MiB), tuned for Dimensity 1080 with playhead-first streaming and silence/chapter snapping. No API key required.</string>
+    <string name="ad_skip_source_hybrid_fast" translatable="false">Hybrid Fast</string>
+    <string name="settings_hybrid_fast_summary">Bundled offline 2-stage Tiny + MiniLM-6L transcript classifier (27 MiB, 12x faster) plus SponsorSkipperNet v1.1 audio fallback (35 MiB) for downloads without transcripts. No ASR download or API key required.</string>
 </resources>
