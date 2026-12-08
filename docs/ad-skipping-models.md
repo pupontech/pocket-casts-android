@@ -35,7 +35,7 @@ At most **one** of the four bundled neural model properties in [ad-skipping-mode
 
 ### Pinned Hybrid Fast Asset SHA-256 Digests
 
-Prepared locally via `scripts/sponsorsieve/prepare_models.py --variant hybrid-fast` and `scripts/sponsorskipper/prepare_models.py`:
+The preparation scripts verify these hashes before Gradle packages the assets.
 
 | Asset Path in APK | Size (MiB) | SHA-256 |
 | :--- | ---: | :--- |
@@ -131,11 +131,17 @@ Stream a matching episode that MinusPod has processed. The player status shows *
 Turning on **Only expose processed episodes** on the MinusPod server keeps unfinished items out of its feeds. The app also checks the enclosure before using it.
 This setting applies when opening a local phone stream. To change the audio source for an active episode, reopen playback.
 
-## 6. Building Locally
+## 6. Building locally
+
+For a clean Hybrid Fast build, point `--source-dir` to the model store containing
+`fast-bert-tiny-v1/` and `fast-minilm-6l-v1/`. The Tiny and MiniLM directories each
+supply `model_int8.onnx` and `config.json`. The MiniLM directory also supplies the shared
+`tokenizer.json`. The SponsorSkipper preparation script fetches its pinned assets on
+first use, or accepts a separate source directory with those four files.
 
 ```bash
 # 1. Stage verified Hybrid Fast + SponsorSkipperNet v1.1 assets from local model store
-python scripts/sponsorsieve/prepare_models.py --variant hybrid-fast
+python scripts/sponsorsieve/prepare_models.py --variant hybrid-fast --source-dir /path/to/model-store
 python scripts/sponsorskipper/prepare_models.py
 
 # 2. Run unit & live ONNX parity tests
