@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.minusPodEpisodeUuid
 import au.com.shiftyjelly.pocketcasts.repositories.file.FileStorage
 import au.com.shiftyjelly.pocketcasts.repositories.notification.NotificationHelper
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
@@ -23,6 +24,7 @@ import com.automattic.eventhorizon.SettingsStorageFixDownloadedFilesEndEvent
 import com.automattic.eventhorizon.SettingsStorageFixDownloadedFilesStartEvent
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import java.io.File
 import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.flow.onEach
 import au.com.shiftyjelly.pocketcasts.images.R as IR
@@ -53,22 +55,30 @@ class FixDownloadsWorker @AssistedInject constructor(
         return Result.success()
     }
 
-    private suspend fun fixDownloads(episodeCount: Int) = episodeManager
-        .getAllPodcastEpisodes(pageLimit = 10_000)
-        .onEach { (_, index) -> updateProgressNotification(progress = index + 1, total = episodeCount) }
-        .fold(0) { fixedCount, (episode, _) ->
-            val path = findExpectedDownloadPath(episode)
-            if (path != null && path != episode.downloadedFilePath) {
-                episodeManager.updateDownloadFilePathBlocking(episode, path, markAsDownloaded = true)
-                fixedCount + 1
-            } else {
-                fixedCount
+    private suspend fun fixDownloads(episodeCount: Int): Int {
+        val minusPodFiles = fileStorage.getOrCreateEpisodesDir()?.listFiles().orEmpty()
+            .filter(File::isFile)
+            .mapNotNull { file -> file.minusPodEpisodeUuid()?.let { uuid -> uuid to file } }
+            .toMap()
+        return episodeManager
+            .getAllPodcastEpisodes(pageLimit = 10_000)
+            .onEach { (_, index) -> updateProgressNotification(progress = index + 1, total = episodeCount) }
+            .fold(0) { fixedCount, (episode, _) ->
+                val path = findExpectedDownloadPath(episode, minusPodFiles[episode.uuid])
+                if (path != null && path != episode.downloadedFilePath) {
+                    episodeManager.updateDownloadFilePathBlocking(episode, path, markAsDownloaded = true)
+                    fixedCount + 1
+                } else {
+                    fixedCount
+                }
             }
-        }
+    }
 
-    private fun findExpectedDownloadPath(episode: PodcastEpisode) = fileStorage.getOrCreatePodcastEpisodeFile(episode)
-        ?.takeIf { file -> file.exists() && file.isFile }
-        ?.absolutePath
+    private fun findExpectedDownloadPath(episode: PodcastEpisode, minusPodFile: File?): String? {
+        val current = episode.downloadedFilePath?.let(::File)
+        return current?.takeIf(File::isFile)?.absolutePath ?: minusPodFile?.absolutePath
+            ?: fileStorage.getOrCreatePodcastEpisodeFile(episode)?.takeIf(File::isFile)?.absolutePath
+    }
 
     private suspend fun initializeForegroundInfo(totalEpisodeCount: Int) {
         val notificationId = Settings.NotificationId.FIX_DOWNLOADS.value

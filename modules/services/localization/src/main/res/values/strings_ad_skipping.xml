@@ -63,7 +63,7 @@
     <string name="ad_skip_source_minuspod" translatable="false">MinusPod</string>
     <string name="ad_skip_minuspod_active">MinusPod · Ad-free audio</string>
     <string name="settings_minuspod_title">MinusPod ad-free audio</string>
-    <string name="settings_minuspod_summary">Play processed MinusPod audio when streaming a matching episode.</string>
+    <string name="settings_minuspod_summary">Use processed MinusPod audio for matching streams and downloads when available.</string>
     <string name="settings_minuspod_base_url_title">MinusPod server URL</string>
     <string name="settings_minuspod_base_url_hint">https://minuspod.example.com</string>
     <string name="settings_minuspod_base_url_not_set">Not set</string>

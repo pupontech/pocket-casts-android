@@ -23,6 +23,7 @@ import au.com.shiftyjelly.pocketcasts.models.entity.BaseEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.UserEpisode
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanWorker
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodEpisodeDownload
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadEpisodeWorker.Companion.WORKER_TAG
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadNotificationObserver.NotificationJob
 import au.com.shiftyjelly.pocketcasts.repositories.file.FileStorage
@@ -39,6 +40,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -92,6 +94,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
     private val progressCache: DownloadProgressCache,
     private val notificationObserver: DownloadNotificationObserver,
     private val episodeDurationFixer: EpisodeDurationFixer,
+    private val minusPodEpisodeDownload: MinusPodEpisodeDownload,
 ) : Worker(context, params) {
     private val args = inputData.toArgs()
 
@@ -106,6 +109,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
         waitForWifi = args.waitForWifi,
         onCall = { call ->
             downloadCall = call
+            if (isStopped) call.cancel()
         },
         onResponse = { response ->
             downloadError.httpStatusCode = response.code
@@ -122,7 +126,8 @@ class DownloadEpisodeWorker @AssistedInject constructor(
     )
 
     private var notificationJob: NotificationJob? = null
-    private var downloadCall: Call? = null
+
+    @Volatile private var downloadCall: Call? = null
 
     override fun doWork(): Result {
         if (!isStopped) {
@@ -134,20 +139,21 @@ class DownloadEpisodeWorker @AssistedInject constructor(
                 // Block the work until the state is dispatched to keep it consistent
                 dispatchProgressData(isWorkExecuting = true).get()
 
-                var episode = getEpisodeOrThrow()
+                val episode = getEpisodeOrThrow()
                 prepareForegroundNotification(episode)
 
-                episode = refreshDownloadUrlOrThrow(episode)
-                resolvedEpisode = episode
-                val downloadFile = getDownloadFileOrThrow(episode)
-                val tempFile = fileStorage.getOrCreatePodcastEpisodeTempFile(episode)
+                minusPodEpisodeDownload.downloadIfAvailable(episode, downloader, { isStopped }, { it.isOutOfStorage() })?.let {
+                    return@measureTimedValue it
+                }
+                if (isStopped) throw InterruptedIOException("Download stopped")
 
-                val downloadResult = downloader.download(
-                    episode = episode,
-                    downloadFile = downloadFile,
-                    tempFile = tempFile,
+                val publisherEpisode = refreshDownloadUrlOrThrow(episode)
+                resolvedEpisode = publisherEpisode
+                downloader.download(
+                    episode = publisherEpisode,
+                    downloadFile = getDownloadFileOrThrow(publisherEpisode),
+                    tempFile = fileStorage.getOrCreatePodcastEpisodeTempFile(publisherEpisode),
                 )
-                downloadResult
             } catch (e: Throwable) {
                 DownloadResult.ExceptionFailure(e)
             }
@@ -160,7 +166,7 @@ class DownloadEpisodeWorker @AssistedInject constructor(
         return when (val result = timedValue.value) {
             is DownloadResult.Success -> {
                 resolvedEpisode?.let { episodeDurationFixer.fixMissingDuration(it, result.file) }
-                if (resolvedEpisode?.isAudio != false) {
+                if (resolvedEpisode?.isAudio == true) {
                     AdSkipScanWorker.enqueue(context, args.episodeUuid, result.file.path, args.podcastUuid)
                 }
                 val data = Data.Builder()

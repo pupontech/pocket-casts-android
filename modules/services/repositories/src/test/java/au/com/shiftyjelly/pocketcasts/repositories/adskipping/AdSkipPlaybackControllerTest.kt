@@ -3,6 +3,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import androidx.media3.common.PlaybackException
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
@@ -476,7 +477,7 @@ class AdSkipPlaybackControllerTest {
             title = "Test",
             publishedDate = java.util.Date(),
         )
-        whenever(resolver.resolveStreamAudio(realEpisode)).thenReturn(
+        whenever(resolver.resolveEpisodeAudio(realEpisode)).thenReturn(
             MinusPodAudioResolver.ResolvedAudio(
                 url = "https://minuspod.example.com/ep.m4a?key=k",
                 mimeType = "audio/mp4",
@@ -500,6 +501,37 @@ class AdSkipPlaybackControllerTest {
             AdSkipUiStatus.Ready(adCount = 0, nextAdStartMs = null, scanSource = AdSkipScanSource.MINUS_POD),
             fixture.controller.adSkipStatus.value,
         )
+    }
+
+    @Test
+    fun minusPodDownloadSuppressesPublisherTimelineWithoutAnActiveStream() = runTest {
+        val file = temporaryFolder.newFile("episode.minuspod.mp3")
+        val fixture = fixture(backgroundScope, file = file)
+
+        assertTrue(fixture.controller.isMinusPodAudio(fixture.episode))
+        assertTrue(fixture.controller.applySponsorChapters(sponsorChapters(10, 60)).isEmpty())
+        assertFalse(fixture.controller.takeMinusPodStreamFallback(fixture.episode, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        fixture.controller.prepare(fixture.episode, isCastConnected = false)
+        runCurrent()
+        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+        val status = fixture.controller.adSkipStatus.value as AdSkipUiStatus.Ready
+        assertEquals(AdSkipScanSource.MINUS_POD, status.scanSource)
+    }
+
+    @Test
+    fun minusPodStreamFallsBackOnceForMediaIoErrors() = runTest {
+        val episode = PodcastEpisode(uuid = "episode", publishedDate = java.util.Date())
+        val resolver = mock<MinusPodAudioResolver>()
+        whenever(resolver.resolveEpisodeAudio(episode)).thenReturn(
+            MinusPodAudioResolver.ResolvedAudio("https://minuspod.example.com/episode.mp3", "audio/mpeg"),
+        )
+        val fixture = fixture(backgroundScope, episodeOverride = episode, minusPodResolver = resolver)
+        assertTrue(fixture.controller.applyMinusPodStreamOverride(episode, isCastConnected = false))
+
+        assertFalse(fixture.controller.takeMinusPodStreamFallback(episode, PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertTrue(fixture.controller.takeMinusPodStreamFallback(episode, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        assertFalse(fixture.controller.takeMinusPodStreamFallback(episode, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        assertFalse(fixture.controller.isMinusPodAudio(episode))
     }
 
     private suspend fun fixture(
@@ -527,6 +559,7 @@ class AdSkipPlaybackControllerTest {
         }
         val player = mock<Player>()
         whenever(player.filePath).thenReturn(file?.absolutePath)
+        whenever(player.isStreaming).thenReturn(file == null)
         val host = mock<AdSkipPlaybackController.Host>()
         whenever(host.getCurrentEpisode()).thenReturn(episode)
         whenever(host.currentPlayer()).thenReturn(player)

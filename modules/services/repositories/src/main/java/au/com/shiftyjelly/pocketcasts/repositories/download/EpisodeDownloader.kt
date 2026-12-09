@@ -53,9 +53,15 @@ internal class EpisodeDownloader(
     private val onComplete: (DownloadProgress?, fileSize: Long) -> Unit = { _, _ -> },
 ) {
     @WorkerThread
-    fun download(episode: BaseEpisode, downloadFile: File, tempFile: File): Result {
+    fun download(
+        episode: BaseEpisode,
+        downloadFile: File,
+        tempFile: File,
+        httpClient: Lazy<Call.Factory> = this.httpClient,
+        requireAudio: Boolean = false,
+    ): Result {
         val result = try {
-            downloadOrThrow(episode, downloadFile, tempFile)
+            downloadOrThrow(episode, downloadFile, tempFile, httpClient, requireAudio)
         } catch (error: Throwable) {
             Result.ExceptionFailure(error)
         }
@@ -72,7 +78,13 @@ internal class EpisodeDownloader(
         return result
     }
 
-    private fun downloadOrThrow(episode: BaseEpisode, downloadFile: File, tempFile: File): Result {
+    private fun downloadOrThrow(
+        episode: BaseEpisode,
+        downloadFile: File,
+        tempFile: File,
+        httpClient: Lazy<Call.Factory>,
+        requireAudio: Boolean,
+    ): Result {
         val downloadUrl = episode.downloadUrl?.toHttpUrlOrNull()
         if (downloadUrl == null) {
             return Result.InvalidDownloadUrl(episode.downloadUrl)
@@ -94,12 +106,12 @@ internal class EpisodeDownloader(
             }
 
             val contentType = response.header("Content-Type")
-            if (contentType.isInvalidContentType()) {
-                return Result.InvalidContentType(contentType)
+            if (contentType.isInvalidContentType() || (requireAudio && contentType?.startsWith("audio/", ignoreCase = true) != true)) {
+                return Result.InvalidContentType(contentType.orEmpty())
             }
 
             response.downloadProgressSource(episode).readTo(tempFile)
-            val bytesDownloaded = progressCache.progressFlow(episode.uuid).value?.downloadedByteCount ?: 0
+            val bytesDownloaded = tempFile.length()
             val isValidFileSize = when (episode) {
                 is PodcastEpisode -> bytesDownloaded >= minContentLength
                 is UserEpisode -> true
