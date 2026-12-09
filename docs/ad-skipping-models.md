@@ -6,12 +6,12 @@ Hybrid Fast is the daily-driver build. This guide records the models it uses, th
 
 ---
 
-## 1. Hybrid Fast and optional MinusPod streaming
+## 1. Hybrid Fast and optional MinusPod audio
 
 The current recommended daily-driver build combines:
 
 1. **Optional MinusPod Transparent Audio Proxy (Settings → Playback → Ad skipping):**
-   - When configured with a self-hosted MinusPod server (`https://` anywhere, or `http://` on a LAN hostname or a private address, including a Tailscale IP) and feed key, Pocket Casts transparently resolves matched episodes to MinusPod's pre-cut ad-free audio for local phone streaming. The stream keeps the Pocket Casts episode identity. Resume points and bookmarks use the active audio timeline and can shift when switching between a cut stream and the publisher's audio.
+   - When configured with a self-hosted MinusPod server (`https://` anywhere, or `http://` on a LAN hostname or a private address, including a Tailscale IP) and feed key, Pocket Casts transparently resolves matched episodes to MinusPod's pre-cut ad-free audio for phone streams and downloads. Audio selection keeps the Pocket Casts episode identity. Resume points and bookmarks use the active audio timeline and can shift when switching between a cut stream and the publisher's audio.
    - Preserves RSS enclosure MIME types (`audio/mpeg`, `audio/mp4`, `audio/ogg`, etc.) instead of forcing MP3, and suppresses publisher chapters and local ad-skip intervals on the cut timeline.
    - Always fails open to original Pocket Casts audio on timeout, network failure, or unprocessed episodes (when "Only use processed episodes" is enabled).
 2. **Hybrid Fast Local Pipeline (`-PsponsorHybridFast=true`, `61.36 MiB` total generated assets):**
@@ -109,7 +109,7 @@ The 10-layer D1080 candidate has an 85.78 MiB INT8 graph. The earlier Tier 2 BER
 
 1. **MinusPod Transparent Proxy (if configured & matched):**
    - **Streaming:** `PlaybackManager.applyStreamOverride` delegates to `AdSkipPlaybackController.applyMinusPodStreamOverride`, swapping `overrideStreamUrl` + preserved RSS MIME type and suppressing original-timeline ad-skipping (`AdSkipScanSource.MINUS_POD`).
-   - The resolver uses a ranged GET to check that audio is available. A missing match, rejected redirect, or unsuccessful audio response selects the publisher stream and its normal ad-skip analysis. Downloads use the publisher enclosure and Hybrid Fast.
+   - The resolver uses a ranged GET to check that audio is available. A missing match, rejected redirect, or unsuccessful transfer selects the publisher audio and its normal Hybrid Fast path. A MinusPod stream that fails with a media I/O error retries once on the publisher stream. A saved MinusPod file carries its source in the filename so offline playback skips publisher chapter and ad timestamps.
 2. **Metadata Fast Path (non-MinusPod episodes):** Sponsor chapters + show-notes timestamps.
 3. **Transcript Path (non-MinusPod streams & downloads with transcripts):**
    - `Hybrid Fast`: `FastBertHybridClassifier` (`Tiny → MiniLM-6L`).
@@ -129,7 +129,7 @@ Use the same public URL that the server advertises in its modified OPML so the R
 
 Stream a matching episode that MinusPod has processed. The player status shows **MinusPod ? Ad-free audio**.
 Turning on **Only expose processed episodes** on the MinusPod server keeps unfinished items out of its feeds. The app also checks the enclosure before using it.
-This setting applies when opening a local phone stream. To change the audio source for an active episode, reopen playback.
+This setting applies when opening a local phone stream or starting a new phone download. Existing downloaded files keep their source until you remove and download them again.
 
 ## 6. Building locally
 

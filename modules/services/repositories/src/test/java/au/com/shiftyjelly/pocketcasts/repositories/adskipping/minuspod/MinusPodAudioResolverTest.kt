@@ -91,7 +91,7 @@ class MinusPodAudioResolverTest {
         val resolver = MinusPodAudioResolver(
             adSkipPreferences = prefs,
             findPodcastByUuid = { null },
-            httpClient = Lazy {
+            mediaClient = Lazy {
                 fakeCallFactory { url ->
                     requests++
                     when {
@@ -142,7 +142,7 @@ class MinusPodAudioResolverTest {
         val resolver = MinusPodAudioResolver(
             adSkipPreferences = prefs,
             findPodcastByUuid = { null },
-            httpClient = Lazy {
+            mediaClient = Lazy {
                 fakeCallFactory { url ->
                     when {
                         url.contains("/opml/modified.opml") -> 200 to sampleOpml
@@ -190,7 +190,7 @@ class MinusPodAudioResolverTest {
         val resolver = MinusPodAudioResolver(
             adSkipPreferences = prefs,
             findPodcastByUuid = { null },
-            httpClient = Lazy {
+            mediaClient = Lazy {
                 fakeCallFactory { url ->
                     when {
                         url.contains("/opml/modified.opml") -> 200 to sampleOpml
@@ -229,7 +229,7 @@ class MinusPodAudioResolverTest {
         val resolver = MinusPodAudioResolver(
             adSkipPreferences = prefs,
             findPodcastByUuid = { null },
-            httpClient = Lazy { fakeCallFactory { 503 to "unavailable" } },
+            mediaClient = Lazy { fakeCallFactory { 503 to "unavailable" } },
             clockMs = { 1_000_000L },
             ioDispatcher = Dispatchers.Unconfined,
         )
@@ -245,7 +245,7 @@ class MinusPodAudioResolverTest {
         val resolver = MinusPodAudioResolver(
             adSkipPreferences = prefs,
             findPodcastByUuid = { null },
-            httpClient = Lazy { fakeCallFactory { 200 to sampleOpml } },
+            mediaClient = Lazy { fakeCallFactory { 200 to sampleOpml } },
             clockMs = { 1_000_000L },
             ioDispatcher = Dispatchers.Unconfined,
         )

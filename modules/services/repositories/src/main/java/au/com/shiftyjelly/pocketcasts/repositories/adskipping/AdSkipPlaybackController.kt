@@ -1,6 +1,7 @@
 package au.com.shiftyjelly.pocketcasts.repositories.adskipping
 
 import android.content.Context
+import androidx.media3.common.PlaybackException
 import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.models.entity.BaseEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
@@ -9,6 +10,7 @@ import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.DownloadedAudioTranscriber
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.isMinusPodDownload
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackState
 import au.com.shiftyjelly.pocketcasts.repositories.playback.Player
@@ -188,8 +190,8 @@ class AdSkipPlaybackController @Inject constructor(
         if (activeMinusPodStreamUuid == episode.uuid) {
             activeMinusPodStreamUuid = null
         }
-        if (isCastConnected || Util.getAppPlatform(application) != AppPlatform.Phone) return false
-        val resolved = minusPodAudioResolver.resolveStreamAudio(episode) ?: return false
+        if (isCastConnected || episode.isDownloaded || Util.getAppPlatform(application) != AppPlatform.Phone) return false
+        val resolved = minusPodAudioResolver.resolveEpisodeAudio(episode) ?: return false
         LogBuffer.i(LogBuffer.TAG_PLAYBACK, "Streaming MinusPod ad-free audio for episode ${episode.uuid}")
         episode.overrideStreamUrl = resolved.url
         episode.overrideStreamContentType = resolved.mimeType
@@ -197,8 +199,21 @@ class AdSkipPlaybackController @Inject constructor(
         return true
     }
 
+    fun takeMinusPodStreamFallback(episode: BaseEpisode?, errorCode: Int?): Boolean {
+        if (episode == null || episode.isDownloaded || episode.uuid != activeMinusPodStreamUuid || errorCode == null) return false
+        if (errorCode !in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) return false
+        activeMinusPodStreamUuid = null
+        return true
+    }
+
     fun isMinusPodAudio(episode: BaseEpisode?): Boolean {
-        return episode != null && episode.uuid == activeMinusPodStreamUuid
+        if (episode == null) return false
+        val player = host?.currentPlayer()
+        return if (player?.isStreaming ?: !episode.isDownloaded) {
+            episode.uuid == activeMinusPodStreamUuid
+        } else {
+            isMinusPodDownload(episode.uuid, player?.filePath ?: episode.downloadedFilePath)
+        }
     }
 
     @Synchronized
