@@ -138,6 +138,7 @@ class PlayerContainerFragment :
         // Having it gone from the beginning adds a small delay before it can be initially shown.
         binding.upNextFrameBottomSheet.doOnLayout {
             it.isGone = true
+            upNextFragment.onListVisibilityChanged(isVisible = false)
             (activity as? FragmentHostListener)?.addPlayerBottomSheetCallback(closeUpNextCallback)
         }
         val upNextBehavior: BottomSheetBehavior<View> = BottomSheetBehavior.from(binding.upNextFrameBottomSheet)
@@ -345,6 +346,7 @@ class PlayerContainerFragment :
 
     fun updateUpNextVisibility(show: Boolean) {
         binding?.upNextFrameBottomSheet?.isVisible = show
+        (childFragmentManager.findFragmentById(R.id.upNextFrameBottomSheet) as? UpNextFragment)?.onListVisibilityChanged(show)
         (activity as? FragmentHostListener)?.lockPlayerBottomSheet(show)
     }
 
