@@ -6,6 +6,7 @@ import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.UserEpisode
 import au.com.shiftyjelly.pocketcasts.models.type.EpisodeDownloadStatus
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.minusPodEpisodeUuid
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.utils.FileUtil
 import au.com.shiftyjelly.pocketcasts.utils.log.LogBuffer
@@ -199,7 +200,9 @@ open class FileStorage @Inject constructor(
         }
     }
 
-    private fun Array<out File>.matchWithFileNames() = map { file -> file to FileUtil.getFileNameWithoutExtension(file) }
+    private fun Array<out File>.matchWithFileNames() = map { file ->
+        file to (file.minusPodEpisodeUuid() ?: FileUtil.getFileNameWithoutExtension(file))
+    }
 
     private fun List<Pair<File, String>>.filterInvalidFileNames() = filter { (_, fileName) -> fileName.length >= UUID_LENGTH }
 
@@ -279,7 +282,8 @@ open class FileStorage @Inject constructor(
     }
 
     private fun Sequence<Pair<File, Int>>.toFileNameUuids() = mapNotNull { (file, dotPosition) ->
-        file.name.substring(0, dotPosition).takeIf { it.length != UUID_LENGTH }?.let { uuid -> file to uuid }
+        val uuid = file.minusPodEpisodeUuid() ?: file.name.substring(0, dotPosition).takeIf { it.length != UUID_LENGTH }
+        uuid?.let { file to it }
     }
 
     private fun Flow<Pair<File, String>>.toMatchingEpisodes(episodeManager: EpisodeManager) = mapNotNull { (file, uuid) ->

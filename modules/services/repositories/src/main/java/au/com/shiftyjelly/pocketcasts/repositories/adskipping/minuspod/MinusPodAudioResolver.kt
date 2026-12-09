@@ -50,7 +50,7 @@ import timber.log.Timber
 class MinusPodAudioResolver internal constructor(
     private val adSkipPreferences: AdSkipPreferences,
     private val findPodcastByUuid: suspend (String) -> Podcast?,
-    private val httpClient: Lazy<Call.Factory>,
+    internal val mediaClient: Lazy<Call.Factory>,
     private val clockMs: () -> Long,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -62,7 +62,7 @@ class MinusPodAudioResolver internal constructor(
     ) : this(
         adSkipPreferences = adSkipPreferences,
         findPodcastByUuid = { uuid -> podcastManager.get().findPodcastByUuid(uuid) },
-        httpClient = Lazy { httpClient.get().newBuilder().followRedirects(false).build() },
+        mediaClient = Lazy { httpClient.get().newBuilder().followRedirects(false).build() },
         clockMs = System::currentTimeMillis,
         ioDispatcher = Dispatchers.IO,
     )
@@ -116,9 +116,9 @@ class MinusPodAudioResolver internal constructor(
         rssCache.clear()
     }
 
-    /** Thin hook for PlaybackManager/AdSkipPlaybackController: resolves a streaming episode via MinusPod. */
-    suspend fun resolveStreamAudio(episode: BaseEpisode): ResolvedAudio? {
-        if (episode !is PodcastEpisode || episode.isDownloaded || !episode.isAudio) return null
+    /** Resolves a usable MinusPod enclosure for playback or download. */
+    suspend fun resolveEpisodeAudio(episode: BaseEpisode): ResolvedAudio? {
+        if (episode !is PodcastEpisode || !episode.isAudio) return null
         val config = adSkipPreferences.getMinusPodConfig()
         if (!config.isConfigured) return null
         val podcast = findPodcastByUuid(episode.podcastUuid)
@@ -150,7 +150,7 @@ class MinusPodAudioResolver internal constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    Timber.d("MinusPod audio resolution failed; using the original stream")
+                    Timber.d("MinusPod audio resolution failed; using publisher audio")
                     null
                 }
             }
@@ -225,7 +225,7 @@ class MinusPodAudioResolver internal constructor(
     }
 
     private suspend fun <T> execute(request: Request, readResponse: (Response) -> T): T {
-        val call = httpClient.get().newCall(request)
+        val call = mediaClient.get().newCall(request)
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(

@@ -500,10 +500,10 @@ open class PlaybackManager @Inject constructor(
         return playbackStateRelay.blockingFirst().isPlaying
     }
 
-    private suspend fun applyStreamOverride(episode: BaseEpisode) {
+    private suspend fun applyStreamOverride(episode: BaseEpisode, allowMinusPod: Boolean) {
         episode.overrideStreamUrl = null
         episode.overrideStreamContentType = null
-        if (adSkipController.applyMinusPodStreamOverride(episode, castManager.isConnected())) {
+        if (allowMinusPod && adSkipController.applyMinusPodStreamOverride(episode, castManager.isConnected())) {
             _streamHlsAvailable.value = false
             return
         }
@@ -1595,6 +1595,11 @@ open class PlaybackManager @Inject constructor(
         mediaSessionManager.isSwitchingPlayer = false
         settings.recordErrorSession()
         val episode = getCurrentEpisode()
+        if (adSkipController.takeMinusPodStreamFallback(episode, event.error?.errorCode)) {
+            forcePlayerSwitch = true
+            loadCurrentEpisode(play = isPlaying(), forceStream = true, sourceView = lastPlaybackSource ?: SourceView.UNKNOWN, allowMinusPod = false)
+            return
+        }
 
         try {
             val output = StringBuilder("Playback error: ")
@@ -2252,6 +2257,7 @@ open class PlaybackManager @Inject constructor(
         showedStreamWarning: Boolean = false,
         forceStream: Boolean = false,
         sourceView: SourceView = SourceView.UNKNOWN,
+        allowMinusPod: Boolean = true,
     ) {
         // make sure we have the most recent copy from the database
         val episode = when (val currentUpNextEpisode = upNextQueue.currentEpisode) {
@@ -2317,7 +2323,7 @@ open class PlaybackManager @Inject constructor(
         }
 
         // Resolve the HLS alternate enclosure so streamUrl reflects the stream that will play.
-        applyStreamOverride(episode)
+        applyStreamOverride(episode, allowMinusPod)
 
         if (videoStreamPreferred && episode.uuid != videoStreamPreferredEpisodeUuid) {
             videoStreamPreferred = false
