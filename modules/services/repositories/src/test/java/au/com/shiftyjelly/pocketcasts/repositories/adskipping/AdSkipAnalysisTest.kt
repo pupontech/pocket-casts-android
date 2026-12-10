@@ -506,9 +506,9 @@ class AdSkipAnalysisTest {
         val html = "<p>0:40 Ad break</p><p>1:00 Interview</p>"
         whenever(showNotes.loadShowNotes("podcast", "episode")).thenReturn(ShowNotesState.Loaded(html))
         val transcript = mock<TranscriptManager>()
-        whenever(transcript.observeIsTranscriptAvailable("episode")).thenReturn(flowOf(true))
+        whenever(transcript.observeIsTranscriptAvailable("episode", preferMinusPod = false)).thenReturn(flowOf(true))
         val entries = adSegments().map { TranscriptEntry.Text(it.text, it.startMs, it.endMs) }
-        whenever(transcript.loadTranscript("episode")).thenReturn(Transcript.TextPreview.copy(entries = entries))
+        whenever(transcript.loadTranscript("episode", preferMinusPod = false)).thenReturn(Transcript.TextPreview.copy(entries = entries))
         val analysis = newAnalysis(showNotes = showNotes, transcript = transcript)
         val excluded = listOf(90_000L..110_000L)
         analysis.classifyWithSponsorSieve = { _, _, _, _, ranges, _, _, _ ->

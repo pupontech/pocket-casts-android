@@ -218,9 +218,9 @@ class EpisodeTranscriptAdSourceTest {
         private val onLoadTranscript: suspend () -> Transcript? = { null },
         private val onLoadGenerated: suspend () -> Transcript.Text? = { null },
     ) : TranscriptManager {
-        override fun observeIsTranscriptAvailable(episodeUuid: String): Flow<Boolean> = flowOf(available)
+        override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean): Flow<Boolean> = flowOf(available)
         override fun observeIsGeneratedTranscriptAvailable(episodeUuid: String): Flow<Boolean> = flowOf(generatedAvailable)
-        override suspend fun loadTranscript(episodeUuid: String): Transcript? = onLoadTranscript()
+        override suspend fun loadTranscript(episodeUuid: String, preferMinusPod: Boolean): Transcript? = onLoadTranscript()
         override suspend fun loadGeneratedTranscript(episodeUuid: String): Transcript.Text? = onLoadGenerated()
         override suspend fun loadGeneratedChapters(episodeUuid: String): GeneratedChaptersResult = GeneratedChaptersResult.Unavailable
         override fun resetInvalidTranscripts(episodeUuid: String) = Unit

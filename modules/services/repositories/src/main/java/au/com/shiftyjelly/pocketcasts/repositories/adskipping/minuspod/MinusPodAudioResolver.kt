@@ -80,7 +80,10 @@ class MinusPodAudioResolver internal constructor(
         val publishedMs: Long?,
         val enclosureUrl: String,
         val enclosureMimeType: String?,
+        val transcripts: List<TranscriptLink> = emptyList(),
     )
+
+    data class TranscriptLink(val url: String, val mimeType: String)
 
     data class ResolvedAudio(
         val url: String,
@@ -123,6 +126,38 @@ class MinusPodAudioResolver internal constructor(
         if (!config.isConfigured) return null
         val podcast = findPodcastByUuid(episode.podcastUuid)
         return resolveAudio(podcast, episode)
+    }
+
+    /** Reads advertised transcripts without probing audio or starting a processing job. */
+    suspend fun resolveEpisodeTranscripts(episode: BaseEpisode): List<TranscriptLink> {
+        if (episode !is PodcastEpisode || !episode.isAudio) return emptyList()
+        val config = adSkipPreferences.getMinusPodConfig()
+        if (!config.isConfigured) return emptyList()
+        return withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            withContext(ioDispatcher) {
+                try {
+                    val podcast = findPodcastByUuid(episode.podcastUuid) ?: return@withContext emptyList()
+                    val feeds = getFeeds(config) ?: return@withContext emptyList()
+                    val feed = matchFeed(podcast.title, feeds) ?: return@withContext emptyList()
+                    val feedUrl = config.normalizedBaseUrl.toHttpUrl().resolveOnSameOrigin(feed.feedUrl)
+                        ?: return@withContext emptyList()
+                    val items = getItems(feedUrl.toString()) ?: return@withContext emptyList()
+                    val item = matchEpisode(episode, items) ?: return@withContext emptyList()
+                    item.transcripts.mapNotNull { link ->
+                        feedUrl.resolveOnSameOrigin(link.url)?.let { link.copy(url = it.toString()) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // URLs contain feed credentials; never log them or network exceptions.
+                    emptyList()
+                }
+            }
+        }.orEmpty()
+    }
+
+    internal suspend fun fetchTranscript(link: TranscriptLink): String? = withContext(ioDispatcher) {
+        withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { fetchText(link.url) }
     }
 
     suspend fun resolveAudio(
@@ -425,6 +460,20 @@ class MinusPodAudioResolver internal constructor(
                     publishedMs = pubDate,
                     enclosureUrl = enclosureUrl,
                     enclosureMimeType = enclosureMimeType,
+                    transcripts = buildList {
+                        val children = item.childNodes
+                        for (index in 0 until children.length) {
+                            val child = children.item(index) as? Element ?: continue
+                            if (child.localName != "transcript" ||
+                                child.namespaceURI?.trimEnd('/') != "https://podcastindex.org/namespace/1.0"
+                            ) {
+                                continue
+                            }
+                            val url = child.getAttribute("url").trim()
+                            val type = child.getAttribute("type").substringBefore(';').trim().lowercase(Locale.ROOT)
+                            if (url.isNotEmpty() && type.isNotEmpty()) add(TranscriptLink(url, type))
+                        }
+                    },
                 )
             }
             return result
@@ -453,7 +502,7 @@ class MinusPodAudioResolver internal constructor(
         }
 
         private fun newSafeDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
+            isNamespaceAware = true
             isExpandEntityReferences = false
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }

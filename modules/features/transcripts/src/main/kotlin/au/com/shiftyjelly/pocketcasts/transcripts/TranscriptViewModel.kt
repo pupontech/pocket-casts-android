@@ -162,7 +162,7 @@ class TranscriptViewModel @AssistedInject constructor(
             }
             _uiState.update { state -> state.copy(transcriptState = transcriptState) }
 
-            if (transcriptState is TranscriptState.Loaded && transcriptState.transcript is Transcript.Text) {
+            if (transcriptState is TranscriptState.Loaded && transcriptState.transcript is Transcript.Text && transcriptState.transcript.isGenerated) {
                 observeSyncedState()
                 // Playback can start after the transcript is shown, for example from the episode details toolbar.
                 observePlaybackForSyncing(episodeUuid)
@@ -611,7 +611,7 @@ data class UiState(
 
     val transcriptEpisodeUuid get() = (transcriptState as? TranscriptState.Loaded)?.transcript?.episodeUuid
 
-    val isSyncedActive get() = syncedState is FingerprintTimingManager.State.Active &&
+    val isSyncedActive get() = isGeneratedTextTranscript && syncedState is FingerprintTimingManager.State.Active &&
         transcriptEpisodeUuid != null &&
         transcriptEpisodeUuid == playingEpisodeUuid
 

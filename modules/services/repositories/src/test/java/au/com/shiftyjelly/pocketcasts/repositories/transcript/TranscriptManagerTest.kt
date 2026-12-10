@@ -11,6 +11,7 @@ import au.com.shiftyjelly.pocketcasts.models.to.Transcript
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptType
 import au.com.shiftyjelly.pocketcasts.payment.SubscriptionTier
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodTranscriptProvider
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.ChapterManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersFixture
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.testSubscription
@@ -99,6 +100,10 @@ class TranscriptManagerTest {
         hasGeneratedTranscript = true,
     )
 
+    private val minusPodTranscripts = mock<MinusPodTranscriptProvider> {
+        on { observeAvailable(any()) } doReturn flowOf(false)
+    }
+
     private val transcriptManager = TranscriptManagerImpl(
         transcriptDao = mock {
             on { observeTranscripts(any()) } doReturn localTranscriptsFlow
@@ -114,7 +119,36 @@ class TranscriptManagerTest {
         parsers = parsers,
         eventHorizon = EventHorizon(eventSink),
         context = context,
+        minusPodTranscripts = minusPodTranscripts,
     )
+
+    @Test
+    fun `MinusPod is preferred over an upstream transcript`() = runTest {
+        localTranscriptsFlow.value = listOf(vttDbTranscript)
+        val minusPod = Transcript.TextPreview.copy(url = "https://minuspod.example/episode.vtt")
+        whenever(minusPodTranscripts.loadTranscript("episode-id")).thenReturn(minusPod)
+
+        assertEquals(minusPod, transcriptManager.loadTranscript("episode-id"))
+    }
+
+    @Test
+    fun `publisher ad analysis never loads the cut MinusPod transcript`() = runTest {
+        localTranscriptsFlow.value = listOf(vttDbTranscript)
+        whenever(minusPodTranscripts.loadTranscript("episode-id")).thenReturn(Transcript.TextPreview)
+
+        val transcript = transcriptManager.loadTranscript("episode-id", preferMinusPod = false)
+
+        assertEquals(vttDbTranscript.url, transcript?.url)
+        verify(minusPodTranscripts, never()).loadTranscript(any())
+    }
+
+    @Test
+    fun `MinusPod availability exposes the reader without an upstream transcript`() = runTest {
+        whenever(minusPodTranscripts.observeAvailable("episode-id")).thenReturn(flowOf(true))
+
+        assertTrue(transcriptManager.observeIsTranscriptAvailable("episode-id").first { it })
+        assertFalse(transcriptManager.observeIsTranscriptAvailable("episode-id", preferMinusPod = false).first())
+    }
 
     @Test
     fun `load vtt transcript`() = runTest {
@@ -483,6 +517,7 @@ class TranscriptManagerTest {
             parsers = parsers,
             eventHorizon = EventHorizon(eventSink),
             context = context,
+            minusPodTranscripts = minusPodTranscripts,
         )
 
         assertEquals(GeneratedChaptersResult.Loaded, managerWithChapters.loadGeneratedChapters("episode-id"))

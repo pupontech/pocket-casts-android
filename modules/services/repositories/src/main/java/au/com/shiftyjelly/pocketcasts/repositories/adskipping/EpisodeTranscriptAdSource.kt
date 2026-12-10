@@ -73,12 +73,12 @@ internal object EpisodeTranscriptAdSource {
     ): Transcript.Text? {
         return try {
             val isAvailable = withTimeoutOrNull(availabilityTimeoutMs) {
-                transcriptManager.observeIsTranscriptAvailable(episodeUuid).first { it }
+                transcriptManager.observeIsTranscriptAvailable(episodeUuid, preferMinusPod = false).first { it }
             } == true
             if (!isAvailable) return null
 
             val primary = withTimeoutOrNull(loadTimeoutMs) {
-                transcriptManager.loadTranscript(episodeUuid) as? Transcript.Text
+                transcriptManager.loadTranscript(episodeUuid, preferMinusPod = false) as? Transcript.Text
             }
             if (primary != null && hasAnyTimedEntry(primary.entries)) return primary
 

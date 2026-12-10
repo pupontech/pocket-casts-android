@@ -10,6 +10,7 @@ import au.com.shiftyjelly.pocketcasts.models.to.DbChapter
 import au.com.shiftyjelly.pocketcasts.models.to.Transcript
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptType
 import au.com.shiftyjelly.pocketcasts.repositories.BuildConfig
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodTranscriptProvider
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.ChapterManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
@@ -39,10 +40,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,6 +67,7 @@ class TranscriptManagerImpl @Inject constructor(
     private val parsers: Map<TranscriptType, @JvmSuppressWildcards TranscriptParser>,
     private val eventHorizon: EventHorizon,
     @ApplicationContext private val context: Context,
+    private val minusPodTranscripts: MinusPodTranscriptProvider,
 ) : TranscriptManager {
     private val transcriptUrlBlacklist = ConcurrentHashMap<String, String>()
     private val lruCache = LruCache<String, Transcript>(maxSize = 20)
@@ -71,8 +75,12 @@ class TranscriptManagerImpl @Inject constructor(
     private val metaAdapter = moshi.adapter(EpisodeMetaResponse::class.java)
     private val generatedChaptersLoads = ConcurrentHashMap<String, Deferred<GeneratedChaptersResult>>()
 
-    override fun observeIsTranscriptAvailable(episodeUuid: String): Flow<Boolean> {
-        return transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }
+    override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean): Flow<Boolean> {
+        val original = transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }
+        if (!preferMinusPod) return original
+        return combine(original, minusPodTranscripts.observeAvailable(episodeUuid).onStart { emit(false) }) { available, minusPod ->
+            available || minusPod
+        }
     }
 
     override fun observeIsGeneratedTranscriptAvailable(episodeUuid: String): Flow<Boolean> {
@@ -81,7 +89,9 @@ class TranscriptManagerImpl @Inject constructor(
 
     override suspend fun loadTranscript(
         episodeUuid: String,
+        preferMinusPod: Boolean,
     ): Transcript? {
+        if (preferMinusPod) minusPodTranscripts.loadTranscript(episodeUuid)?.let { return it }
         val transcript = lruCache[episodeUuid] ?: findAndCacheTranscript(episodeUuid)
 
         val message = if (transcript != null) {
