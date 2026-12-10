@@ -291,6 +291,50 @@ class MinusPodAudioResolverTest {
         assertEquals("Pivot", MinusPodAudioResolver.matchFeed("Pivot with Kara Swisher and Scott Galloway", feeds)?.title)
     }
 
+    @Test
+    fun `resolves namespaced transcript links with feed key without probing audio`() = runBlocking {
+        val prefs = mock<AdSkipPreferences>()
+        whenever(prefs.getMinusPodConfig()).thenReturn(
+            MinusPodConfig(enabled = true, baseUrl = "https://minuspod.example.com", feedKey = "secret123"),
+        )
+        val podcast = Podcast(uuid = "pod-1", title = "Pivot")
+        val xml = """
+            <rss xmlns:p="https://podcastindex.org/namespace/1.0" xmlns:other="https://example.com/">
+              <channel><item>
+                <title>Transcript Episode</title>
+                <guid>transcript001</guid>
+                <enclosure url="/episodes/transcript001.mp3?key=secret123" type="audio/mpeg"/>
+                <p:transcript url="/transcript.vtt?key=secret123" type="Text/VTT; charset=utf-8"/>
+                <p:transcript url="https://evil.example/transcript.vtt" type="text/vtt"/>
+                <other:transcript url="/wrong-namespace.vtt" type="text/vtt"/>
+              </item></channel>
+            </rss>
+        """.trimIndent()
+        val requests = mutableListOf<String>()
+        val resolver = MinusPodAudioResolver(
+            adSkipPreferences = prefs,
+            findPodcastByUuid = { podcast },
+            mediaClient = Lazy {
+                fakeCallFactory { url ->
+                    requests += url
+                    when {
+                        url.contains("/opml/") -> 200 to sampleOpml
+                        url.contains("/pivot?") -> 200 to xml
+                        else -> error("Unexpected request")
+                    }
+                }
+            },
+            clockMs = { 1_000_000L },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        val links = resolver.resolveEpisodeTranscripts(
+            PodcastEpisode(uuid = "ep-1", podcastUuid = "pod-1", title = "Transcript Episode", publishedDate = Date()),
+        )
+
+        assertEquals(listOf(MinusPodAudioResolver.TranscriptLink("https://minuspod.example.com/transcript.vtt?key=secret123", "text/vtt")), links)
+        assertEquals(2, requests.size)
+    }
+
     private fun fakeCallFactory(handler: (String) -> Pair<Int, String>): Call.Factory = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()
