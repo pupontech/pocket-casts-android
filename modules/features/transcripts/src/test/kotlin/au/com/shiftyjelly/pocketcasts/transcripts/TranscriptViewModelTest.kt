@@ -244,7 +244,7 @@ class TranscriptViewModelTest {
     }
 
     @Test
-    fun `external transcripts never use the generated transcript fingerprint timeline`() = runTest {
+    fun `bookmark from selection is unavailable for an author transcript`() = runTest {
         setUpTapToSeek()
         transcriptManager.avaiableTranscript = Transcript.TextPreview
         syncedStateFlow.value = FingerprintTimingManager.State.Active(coverage = 1)
@@ -252,14 +252,11 @@ class TranscriptViewModelTest {
         viewModel.uiState.test {
             viewModel.loadTranscript("episode-uuid")
             var state = awaitItem()
-            while (!state.isTextTranscriptLoaded) {
+            while (!state.isSyncedActive) {
                 state = awaitItem()
             }
-            assertFalse(state.isSyncedActive)
-            assertFalse(state.isTapToSeekAvailable)
             assertFalse(state.isBookmarkFromSelectionAvailable)
         }
-        verify(fingerprintTimingManager, never()).onTranscriptShown(any())
     }
 
     @Test
@@ -756,7 +753,7 @@ class TranscriptViewModelTest {
         transcriptManager.avaiableTranscript = Transcript.TextPreview
         syncedStateFlow.value = FingerprintTimingManager.State.Active(coverage = 1)
 
-        awaitUiState { it.isTextTranscriptLoaded }
+        awaitSyncedActive()
         drainEvents()
 
         val seekTarget = viewModel.seekToTranscriptEntry(TranscriptEntry.Text("Line", startTimeMs = 30_000))
@@ -859,11 +856,11 @@ private class TestTranscriptManager : TranscriptManager {
     var avaiableTranscript: Transcript = Transcript.TextPreview
     var shouldLoadTranscripts = true
 
-    override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean) = emptyFlow<Boolean>()
+    override fun observeIsTranscriptAvailable(episodeUuid: String) = emptyFlow<Boolean>()
 
     override fun observeIsGeneratedTranscriptAvailable(episodeUuid: String) = emptyFlow<Boolean>()
 
-    override suspend fun loadTranscript(episodeUuid: String, preferMinusPod: Boolean): Transcript? {
+    override suspend fun loadTranscript(episodeUuid: String): Transcript? {
         yield()
         return avaiableTranscript.takeIf { shouldLoadTranscripts }
     }

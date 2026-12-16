@@ -501,13 +501,9 @@ open class PlaybackManager @Inject constructor(
         return playbackStateRelay.blockingFirst().isPlaying
     }
 
-    private suspend fun applyStreamOverride(episode: BaseEpisode, allowMinusPod: Boolean) {
+    private suspend fun applyStreamOverride(episode: BaseEpisode) {
         episode.overrideStreamUrl = null
         episode.overrideStreamContentType = null
-        if (allowMinusPod && adSkipController.applyMinusPodStreamOverride(episode, castManager.isConnected())) {
-            _streamHlsAvailable.value = false
-            return
-        }
         // Stream the first HLS alternate enclosure when streaming is on, or when the episode is HLS-only.
         val hlsUrl = alternateEnclosureManager.findForEpisode(episode.uuid).firstHlsStreamUrl()
         _streamHlsAvailable.value = hlsUrl != null
@@ -1596,11 +1592,6 @@ open class PlaybackManager @Inject constructor(
         mediaSessionManager.isSwitchingPlayer = false
         settings.recordErrorSession()
         val episode = getCurrentEpisode()
-        if (adSkipController.takeMinusPodStreamFallback(episode, event.error?.errorCode)) {
-            forcePlayerSwitch = true
-            loadCurrentEpisode(play = isPlaying(), forceStream = true, sourceView = lastPlaybackSource ?: SourceView.UNKNOWN, allowMinusPod = false)
-            return
-        }
 
         try {
             val output = StringBuilder("Playback error: ")
@@ -2031,7 +2022,6 @@ open class PlaybackManager @Inject constructor(
             }
         }
 
-        if (adSkipController.onMinusPodDurationAvailable(episode, durationMs.toLong())) return
         val playerDurationSecs = durationMs.toDouble() / 1000.0
         episodeManager.updateDurationBlocking(episode, playerDurationSecs, true)
     }
@@ -2050,9 +2040,6 @@ open class PlaybackManager @Inject constructor(
 
     private fun onMetadataAvailable(episodeMetadata: EpisodeFileMetadata) {
         playbackStateRelay.blockingFirst().let { playbackState ->
-            val episode = getCurrentEpisode() ?: return@let
-            if (episode.uuid != playbackState.episodeUuid) return@let
-            if (adSkipController.onMinusPodMetadataAvailable(episode, episodeMetadata)) return@let
             launch {
                 val dbChapters = episodeMetadata.chapters.map { chapter ->
                     DbChapter(
@@ -2261,7 +2248,6 @@ open class PlaybackManager @Inject constructor(
         showedStreamWarning: Boolean = false,
         forceStream: Boolean = false,
         sourceView: SourceView = SourceView.UNKNOWN,
-        allowMinusPod: Boolean = true,
     ) {
         // make sure we have the most recent copy from the database
         val episode = when (val currentUpNextEpisode = upNextQueue.currentEpisode) {
@@ -2327,7 +2313,7 @@ open class PlaybackManager @Inject constructor(
         }
 
         // Resolve the HLS alternate enclosure so streamUrl reflects the stream that will play.
-        applyStreamOverride(episode, allowMinusPod)
+        applyStreamOverride(episode)
 
         if (videoStreamPreferred && episode.uuid != videoStreamPreferredEpisodeUuid) {
             videoStreamPreferred = false

@@ -6,18 +6,11 @@ Hybrid Fast is the daily-driver build. This guide records the models it uses, th
 
 ---
 
-## 1. Hybrid Fast and optional MinusPod audio
+## 1. Hybrid Fast local pipeline
 
 The current recommended daily-driver build combines:
 
-1. **Optional MinusPod Transparent Audio Proxy (Settings → Playback → Ad skipping):**
-   - When configured with a self-hosted MinusPod server (`https://` anywhere, or `http://` on a LAN hostname or a private address, including a Tailscale IP) and feed key, Pocket Casts transparently resolves matched episodes to MinusPod's pre-cut ad-free audio for phone streams and downloads. Audio selection keeps the Pocket Casts episode identity. Resume points and bookmarks use the active audio timeline and can shift when switching between a cut stream and the publisher's audio.
-   - Preserves the RSS enclosure MIME type and suppresses local ad detection while playing MinusPod audio.
-   - On a phone, the player and Chapters tab use MinusPod's same-origin `<podcast:chapters>` JSON for an active MinusPod stream or a downloaded `.minuspod` file. Leave MinusPod's chapter mode on Auto to preserve usable publisher chapters and generate missing ones on the server. Only processed episodes with available chapter data show chapters.
-   - Downloads cache chapter data alongside a file size and modification time check for offline use. Embedded ID3 chapters are a fallback during playback. If neither source is available, the cut recording has an empty chapter list.
-   - Before streaming, undownloaded episodes show the publisher's chapters. Casting or falling back to publisher audio restores that list. Skips you select on MinusPod audio stay on this device, separate from synced publisher chapter selections.
-   - Always fails open to original Pocket Casts audio on timeout, network failure, or unprocessed episodes (when "Only use processed episodes" is enabled).
-2. **Hybrid Fast Local Pipeline (`-PsponsorHybridFast=true`, `61.36 MiB` total generated assets):**
+1. **Hybrid Fast Local Pipeline (`-PsponsorHybridFast=true`, `61.36 MiB` total generated assets):**
    - **Episodes with transcripts (RSS / Pocket Casts transcripts, streamed or downloaded):** 2-stage distilled WordPiece INT8 cascade — `Fast-BERT-Tiny` (`4.26 MiB` scout) → `Fast-MiniLM-6L` (`21.83 MiB` verifier) with shared WordPiece tokenizer (`0.68 MiB`). Skips `~78%` of Stage-2 windows on typical podcasts, running **`~12×` faster on CPU** than standalone 7-layer ModernBERT while keeping `0/2` ad-free false positives.
    - **Downloaded episodes without transcripts:** `SponsorSkipperNet v1.1` (`34.59 MiB` — SenseVoice-Small INT8 encoder `28.85 MiB` + sponsor head `5.69 MiB`) runs directly on decoded audio with cooperative playback yielding. No Sherpa ASR download or API key required.
    - **Chapters & show-notes fast path:** Runs immediately (`< 0.5 s`) before any neural inference.
@@ -110,31 +103,18 @@ The 10-layer D1080 candidate has an 85.78 MiB INT8 graph. The earlier Tier 2 BER
 
 ## 4. Runtime Routing & Fallback Order
 
-1. **MinusPod Transparent Proxy (if configured & matched):**
-   - **Streaming:** `PlaybackManager.applyStreamOverride` delegates to `AdSkipPlaybackController.applyMinusPodStreamOverride`, swapping `overrideStreamUrl` + preserved RSS MIME type and suppressing original-timeline ad-skipping (`AdSkipScanSource.MINUS_POD`).
-   - The resolver uses a ranged GET to check that audio is available. A missing match, rejected redirect, or unsuccessful transfer selects the publisher audio and its normal Hybrid Fast path. A MinusPod stream that fails with a media I/O error retries once on the publisher stream. A saved MinusPod file carries its source in the filename so offline playback skips publisher chapter and ad timestamps.
-2. **Metadata Fast Path (non-MinusPod episodes):** Sponsor chapters + show-notes timestamps.
-3. **Transcript Path (non-MinusPod streams & downloads with transcripts):**
+1. **Metadata Fast Path:** Sponsor chapters + show-notes timestamps.
+2. **Transcript Path (streams & downloads with transcripts):**
    - `Hybrid Fast`: `FastBertHybridClassifier` (`Tiny → MiniLM-6L`).
    - `SponsorSieve D1080 / INT8`: `SponsorSieveClassifier` (ModernBERT).
    - Default build: `LlmAdClassifier` (if BYO-key enabled) or `AdDetector` (rules).
-4. **No-Transcript Downloaded Audio Path:**
+3. **No-Transcript Downloaded Audio Path:**
    - `Hybrid Fast` / `SponsorSkipperNet v1.1`: `SponsorSkipperAudio` (`SenseVoice-Small INT8` + sponsor head, 2 threads, cooperative yielding).
    - `SponsorSieve D1080 / INT8` / Default build: Sherpa-ONNX ASR (`Zipformer Small` or `Parakeet CTC 110M`) + Silero VAD v5 → active transcript classifier.
 
 ---
 
-## 5. Setting up MinusPod on a phone
-
-In **Settings ? Playback ? Ad skipping**, turn on **MinusPod ad-free audio**.
-Enter the MinusPod feed server URL and its feed key, then tap **Test MinusPod connection**.
-Use the same public URL that the server advertises in its modified OPML so the RSS and audio URLs stay on the configured origin.
-
-Stream a matching episode that MinusPod has processed. The player status shows **MinusPod ? Ad-free audio**.
-Turning on **Only expose processed episodes** on the MinusPod server keeps unfinished items out of its feeds. The app also checks the enclosure before using it.
-This setting applies when opening a local phone stream or starting a new phone download. Existing downloaded files keep their source until you remove and download them again.
-
-## 6. Building locally
+## 5. Building locally
 
 For a clean Hybrid Fast build, point `--source-dir` to the model store containing
 `fast-bert-tiny-v1/` and `fast-minilm-6l-v1/`. The Tiny and MiniLM directories each

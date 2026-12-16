@@ -6,7 +6,6 @@ import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.ChapterOrigin
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.models.to.DbChapter
-import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodChapterProvider
 import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager
 import au.com.shiftyjelly.pocketcasts.utils.AppPlatform
 import au.com.shiftyjelly.pocketcasts.utils.log.LogBuffer
@@ -30,7 +29,6 @@ class ChapterManagerImpl @Inject constructor(
     private val fingerprintTimingManager: Lazy<FingerprintTimingManager>,
     private val appPlatform: AppPlatform,
     private val generatedChaptersAvailability: GeneratedChaptersAvailability,
-    private val minusPodChapters: MinusPodChapterProvider,
 ) : ChapterManager {
     private var unalignedLogEpisodeUuid: String? = null
 
@@ -42,9 +40,7 @@ class ChapterManagerImpl @Inject constructor(
     }
 
     override suspend fun selectChapter(episodeUuid: String, chapterIndex: Int, select: Boolean) {
-        if (!minusPodChapters.selectChapter(episodeUuid, chapterIndex, select)) {
-            chapterDao.selectChapter(episodeUuid, chapterIndex, select)
-        }
+        chapterDao.selectChapter(episodeUuid, chapterIndex, select)
     }
 
     override suspend fun hasChapters(episodeUuid: String) = chapterDao.countForEpisode(episodeUuid) > 0
@@ -78,10 +74,9 @@ class ChapterManagerImpl @Inject constructor(
         val mappingTicks = fingerprintTimingManager.get().mappingVersion
             .sample(MAPPING_SAMPLE_MS)
             .onStart { emit(-1L) }
-        val publisherChapters = combine(rawChapters, mappingTicks) { chapters, _ ->
+        return combine(rawChapters, mappingTicks) { chapters, _ ->
             alignGeneratedChapters(episodeUuid, chapters)
         }.distinctUntilChanged()
-        return minusPodChapters.observeWithFallback(episodeUuid, publisherChapters)
     }
 
     /**

@@ -23,7 +23,6 @@ import au.com.shiftyjelly.pocketcasts.models.entity.BaseEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.entity.UserEpisode
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipScanWorker
-import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodEpisodeDownload
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadEpisodeWorker.Companion.WORKER_TAG
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadNotificationObserver.NotificationJob
 import au.com.shiftyjelly.pocketcasts.repositories.file.FileStorage
@@ -94,7 +93,6 @@ class DownloadEpisodeWorker @AssistedInject constructor(
     private val progressCache: DownloadProgressCache,
     private val notificationObserver: DownloadNotificationObserver,
     private val episodeDurationFixer: EpisodeDurationFixer,
-    private val minusPodEpisodeDownload: MinusPodEpisodeDownload,
 ) : Worker(context, params) {
     private val args = inputData.toArgs()
 
@@ -142,9 +140,6 @@ class DownloadEpisodeWorker @AssistedInject constructor(
                 val episode = getEpisodeOrThrow()
                 prepareForegroundNotification(episode)
 
-                minusPodEpisodeDownload.downloadIfAvailable(episode, downloader, { isStopped }, { it.isOutOfStorage() })?.let {
-                    return@measureTimedValue it
-                }
                 if (isStopped) throw InterruptedIOException("Download stopped")
 
                 val publisherEpisode = refreshDownloadUrlOrThrow(episode)
