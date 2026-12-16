@@ -705,9 +705,12 @@ class AdSkipPlaybackController @Inject constructor(
             allowAutoSkip &&
             currentHost.isPlaying() &&
             isAutoSkipEnabledFor(episode) &&
-            !state.isSuppressed(activeInterval) &&
-            !currentHost.isCastConnected()
+            !state.isSuppressed(activeInterval)
         ) {
+            if (currentHost.isCastConnected()) {
+                clear()
+                return
+            }
             val durationMs = maxOf(episode.durationMs.toLong(), currentHost.currentPlaybackState().durationMs.toLong())
             val undo = AutoSkipUndo(
                 skippedFromMs = pos,

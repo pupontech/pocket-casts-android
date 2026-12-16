@@ -495,7 +495,7 @@ class AdSkipPlaybackControllerTest {
         fixture.controller.prepare(realEpisode, isCastConnected = false)
         runCurrent()
 
-        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())
         assertEquals(emptyList<AdSkipInterval>(), fixture.controller.adIntervals.value)
         assertEquals(
             AdSkipUiStatus.Ready(adCount = 0, nextAdStartMs = null, scanSource = AdSkipScanSource.MINUS_POD),
@@ -513,7 +513,7 @@ class AdSkipPlaybackControllerTest {
         assertFalse(fixture.controller.takeMinusPodStreamFallback(fixture.episode, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
         fixture.controller.prepare(fixture.episode, isCastConnected = false)
         runCurrent()
-        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+        verify(fixture.analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())
         val status = fixture.controller.adSkipStatus.value as AdSkipUiStatus.Ready
         assertEquals(AdSkipScanSource.MINUS_POD, status.scanSource)
     }

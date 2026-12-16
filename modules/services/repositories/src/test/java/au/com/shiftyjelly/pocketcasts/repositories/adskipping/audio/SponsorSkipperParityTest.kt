@@ -88,6 +88,38 @@ class SponsorSkipperParityTest {
             assertTrue(intervals.isEmpty())
             assertTrue(progress.isNotEmpty())
             assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })
+
+            // Verify rolling-buffer streaming path matches disk-based infer across merged short tails
+            // and underestimated VBR durations (e.g., 63 s audio with a 30 s header estimate).
+            val pcm63 = File.createTempFile("sponsorskipper-63s", ".pcm")
+            try {
+                val totalSamples63 = 63 * 16_000
+                val chunkBytes = ByteArray(16_000 * 4)
+                pcm63.outputStream().use { output -> repeat(63) { output.write(chunkBytes) } }
+                SponsorInference(File(path)).use { inference ->
+                    val diskIntervals = inference.infer(pcm63, onProgress = {})
+                    val streamProgress = mutableListOf<Int>()
+                    val (streamSamples, streamIntervals) = inference.inferPcmStream(
+                        estimatedDurationSec = { 30.0 },
+                        onProgress = { percent -> streamProgress += percent },
+                    ) { onSamples ->
+                        val chunk = FloatArray(4_096)
+                        var remaining = totalSamples63
+                        while (remaining > 0) {
+                            val n = minOf(chunk.size, remaining)
+                            onSamples(chunk, n)
+                            remaining -= n
+                        }
+                        totalSamples63.toLong()
+                    }
+                    assertEquals(totalSamples63.toLong(), streamSamples)
+                    assertEquals(diskIntervals, streamIntervals)
+                    assertTrue(streamProgress.isNotEmpty())
+                    assertTrue(streamProgress.zipWithNext().all { (a, b) -> b >= a })
+                }
+            } finally {
+                pcm63.delete()
+            }
         } finally {
             pcm.delete()
         }

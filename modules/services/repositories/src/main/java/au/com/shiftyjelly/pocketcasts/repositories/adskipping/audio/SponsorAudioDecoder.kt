@@ -131,6 +131,7 @@ internal object SponsorAudioDecoder {
                             }
                             if (sampleCount > 0) {
                                 onSamples(resampler.buffer, sampleCount)
+                                lastOutputNs = System.nanoTime()
                             }
                         }
                     }

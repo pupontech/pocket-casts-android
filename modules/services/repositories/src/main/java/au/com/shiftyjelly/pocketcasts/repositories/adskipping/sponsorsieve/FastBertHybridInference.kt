@@ -2,6 +2,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.NumberedUtterance
@@ -248,6 +249,12 @@ internal class FastBertHybridInference(
             createOptions().use { opts ->
                 opts.setOptimizedModelFilePath(staged.absolutePath)
                 opts.addConfigEntry("session.save_model_format", "ORT")
+                environment.createSession(source.absolutePath, opts)
+            }
+        } catch (error: OrtException) {
+            Timber.w(error, "Could not serialize optimized Hybrid Fast ORT graph in %s; loading ONNX directly", modelDir.name)
+            staged.delete()
+            return createOptions().use { opts ->
                 environment.createSession(source.absolutePath, opts)
             }
         } catch (error: Throwable) {
