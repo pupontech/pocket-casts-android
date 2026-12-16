@@ -7,6 +7,7 @@ import androidx.media3.common.PlaybackException
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.to.Chapter
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodChapterProvider
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
@@ -411,7 +412,7 @@ class AdSkipPlaybackControllerTest {
     }
 
     @Test
-    fun `DAI observer consumes initial mapping and retries unavailable and failed gaps`() = runTest {
+    fun `DAI observer remaps transcripts and retries gaps only without direct audio detection`() = runTest {
         val file = temporaryFolder.newFile()
         val fixture = fixture(backgroundScope, file)
         val reference = listOf(AdSkipInterval(60_000L, 90_000L, true))
@@ -431,6 +432,15 @@ class AdSkipPlaybackControllerTest {
         fixture.controller.prepare(fixture.episode, false)
         runCurrent()
         assertEquals(remapped, fixture.controller.adIntervals.value)
+        if (SponsorSkipperAudio.enabled) {
+            fixture.modelState.value = EnglishAdSpeechModel.State.Installed
+            fixture.mappingVersion.value++
+            runCurrent()
+            assertEquals(remapped, fixture.controller.adIntervals.value)
+            verify(fixture.analysis, never()).currentDaiInsertionGaps(any())
+            verify(fixture.analysis, never()).scanDaiWindowsIfReady(any(), any(), anyOrNull())
+            return@runTest
+        }
         verify(fixture.analysis).scanDaiWindowsIfReady(file, gaps, null)
 
         fixture.modelState.value = EnglishAdSpeechModel.State.Installed
