@@ -47,6 +47,8 @@ import au.com.shiftyjelly.pocketcasts.models.to.PodcastGrouping
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
+import au.com.shiftyjelly.pocketcasts.repositories.minuspod.MinusPodAudioResolver
+import au.com.shiftyjelly.pocketcasts.repositories.minuspod.MinusPodPreferences
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
@@ -109,6 +111,10 @@ class PlaybackSettingsFragment : BaseFragment() {
     @Inject lateinit var adSkipPreferences: AdSkipPreferences
 
     @Inject lateinit var playbackManager: PlaybackManager
+
+    @Inject lateinit var minusPodPreferences: MinusPodPreferences
+
+    @Inject lateinit var minusPodAudioResolver: MinusPodAudioResolver
 
     @Inject @ApplicationScope
     lateinit var applicationScope: CoroutineScope
@@ -353,6 +359,13 @@ class PlaybackSettingsFragment : BaseFragment() {
                                     )
                                     settings.intelligentPlaybackResumption.set(isIntelligentPlaybackEnabled, updateModifiedAt = true)
                                 },
+                            )
+                        }
+
+                        SettingsItems.SETTINGS_MINUSPOD -> {
+                            MinusPodSettingsSection(
+                                minusPodPreferences = minusPodPreferences,
+                                minusPodAudioResolver = minusPodAudioResolver,
                             )
                         }
 
@@ -809,6 +822,7 @@ private enum class SettingsItems {
     SETTINGS_ADJUST_REMAINING_TIME,
     SETTINGS_GENERAL_AUTOPLAY,
     SETTINGS_AUDIO_ONLY,
+    SETTINGS_MINUSPOD,
     SETTINGS_HEADER_CHAPTERS,
     SETTINGS_GENERATED_CHAPTERS,
     SETTINGS_HEADER_SLEEP_TIMER,

@@ -52,6 +52,7 @@ import au.com.shiftyjelly.pocketcasts.repositories.di.NotificationPermissionChec
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadQueue
 import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.GeneratedChapterSeeker
 import au.com.shiftyjelly.pocketcasts.repositories.history.upnext.UpNextHistoryManager
+import au.com.shiftyjelly.pocketcasts.repositories.minuspod.MinusPodPlaybackController
 import au.com.shiftyjelly.pocketcasts.repositories.notification.NotificationHelper
 import au.com.shiftyjelly.pocketcasts.repositories.notification.NotificationManager
 import au.com.shiftyjelly.pocketcasts.repositories.notification.NotificationOpenReceiverActivity
@@ -185,6 +186,7 @@ open class PlaybackManager @Inject constructor(
     private val generatedChapterSeeker: Lazy<GeneratedChapterSeeker>,
     private val playbackServiceErrorReporter: PlaybackServiceErrorReporter,
     private val adSkipController: AdSkipPlaybackController,
+    private val minusPodController: MinusPodPlaybackController,
 ) : FocusManager.FocusChangeListener,
     AudioNoisyManager.AudioBecomingNoisyListener,
     CoroutineScope {
@@ -196,6 +198,14 @@ open class PlaybackManager @Inject constructor(
         private const val MAX_TIME_WITHOUT_FOCUS_FOR_RESUME = (MAX_TIME_WITHOUT_FOCUS_FOR_RESUME_MINUTES * 60 * 1000).toLong()
         private const val PAUSE_TIMER_DELAY = ((MAX_TIME_WITHOUT_FOCUS_FOR_RESUME_MINUTES + 1) * 60 * 1000).toLong()
         private const val HLS_ENGINE_EXOPLAYER = "exoplayer"
+    }
+
+    init {
+        minusPodController.bind(
+            object : MinusPodPlaybackController.Host {
+                override fun currentPlayer(): Player? = player
+            },
+        )
     }
 
     private var notificationPermissionChecker: NotificationPermissionChecker? = null
@@ -501,9 +511,13 @@ open class PlaybackManager @Inject constructor(
         return playbackStateRelay.blockingFirst().isPlaying
     }
 
-    private suspend fun applyStreamOverride(episode: BaseEpisode) {
+    private suspend fun applyStreamOverride(episode: BaseEpisode, allowMinusPod: Boolean) {
         episode.overrideStreamUrl = null
         episode.overrideStreamContentType = null
+        if (allowMinusPod && minusPodController.applyStreamOverride(episode, castManager.isConnected())) {
+            _streamHlsAvailable.value = false
+            return
+        }
         // Stream the first HLS alternate enclosure when streaming is on, or when the episode is HLS-only.
         val hlsUrl = alternateEnclosureManager.findForEpisode(episode.uuid).firstHlsStreamUrl()
         _streamHlsAvailable.value = hlsUrl != null
@@ -1592,6 +1606,11 @@ open class PlaybackManager @Inject constructor(
         mediaSessionManager.isSwitchingPlayer = false
         settings.recordErrorSession()
         val episode = getCurrentEpisode()
+        if (minusPodController.takeStreamFallback(episode, event.error?.errorCode)) {
+            forcePlayerSwitch = true
+            loadCurrentEpisode(play = isPlaying(), forceStream = true, sourceView = lastPlaybackSource ?: SourceView.UNKNOWN, allowMinusPod = false)
+            return
+        }
 
         try {
             val output = StringBuilder("Playback error: ")
@@ -2022,6 +2041,7 @@ open class PlaybackManager @Inject constructor(
             }
         }
 
+        if (minusPodController.onDurationAvailable(episode, durationMs.toLong())) return
         val playerDurationSecs = durationMs.toDouble() / 1000.0
         episodeManager.updateDurationBlocking(episode, playerDurationSecs, true)
     }
@@ -2040,6 +2060,9 @@ open class PlaybackManager @Inject constructor(
 
     private fun onMetadataAvailable(episodeMetadata: EpisodeFileMetadata) {
         playbackStateRelay.blockingFirst().let { playbackState ->
+            val episode = getCurrentEpisode() ?: return@let
+            if (episode.uuid != playbackState.episodeUuid) return@let
+            if (minusPodController.onMetadataAvailable(episode, episodeMetadata)) return@let
             launch {
                 val dbChapters = episodeMetadata.chapters.map { chapter ->
                     DbChapter(
@@ -2081,6 +2104,7 @@ open class PlaybackManager @Inject constructor(
 
     private fun onEpisodeChanged(episodeUuid: String) {
         adSkipController.onEpisodeChanged(episodeUuid)
+        minusPodController.onEpisodeChanged(episodeUuid)
         observeChaptersJob?.cancel()
         observeChaptersJob = chapterManager.observerChaptersForEpisode(episodeUuid)
             .onEach { onChaptersAvailable(it) }
@@ -2248,6 +2272,7 @@ open class PlaybackManager @Inject constructor(
         showedStreamWarning: Boolean = false,
         forceStream: Boolean = false,
         sourceView: SourceView = SourceView.UNKNOWN,
+        allowMinusPod: Boolean = true,
     ) {
         // make sure we have the most recent copy from the database
         val episode = when (val currentUpNextEpisode = upNextQueue.currentEpisode) {
@@ -2313,7 +2338,7 @@ open class PlaybackManager @Inject constructor(
         }
 
         // Resolve the HLS alternate enclosure so streamUrl reflects the stream that will play.
-        applyStreamOverride(episode)
+        applyStreamOverride(episode, allowMinusPod)
 
         if (videoStreamPreferred && episode.uuid != videoStreamPreferredEpisodeUuid) {
             videoStreamPreferred = false
@@ -2473,6 +2498,7 @@ open class PlaybackManager @Inject constructor(
         player?.setPodcast(podcast)
         player?.setEpisode(episode, videoStreamPreferred)
         adSkipController.prepare(episode, castConnected)
+        minusPodController.prepare(episode, castConnected)
 
         val playbackEffects = if (podcast != null && podcast.overrideGlobalEffects) {
             podcast.playbackEffects
