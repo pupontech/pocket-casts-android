@@ -61,6 +61,7 @@ class AdSkipPlaybackController @Inject constructor(
         fun ensureChaptersObserved(episodeUuid: String)
         fun reapplyChapters(chapters: Chapters)
         suspend fun seekPastAd(positionMs: Int)
+        fun isMinusPodCutAudioActive(episode: BaseEpisode?): Boolean = false
     }
 
     @Volatile
@@ -285,6 +286,10 @@ class AdSkipPlaybackController @Inject constructor(
             isCastConnected || !episode.isAudio || currentPlayer?.isRemote != false
         ) {
             clear()
+            return
+        }
+        if (currentHost.isMinusPodCutAudioActive(episode)) {
+            suppressForMinusPod(episode, currentPlayer)
             return
         }
 
@@ -705,6 +710,31 @@ class AdSkipPlaybackController @Inject constructor(
         if (featureDisabled) {
             releaseCachedModel()
         }
+    }
+
+    private fun suppressForMinusPod(episode: BaseEpisode, player: Player) {
+        val current = adSkipState.value
+        if (current?.episodeUuid == episode.uuid &&
+            current.phase is AdSkipPhase.Ready &&
+            current.scanSource == AdSkipScanSource.MINUS_POD
+        ) {
+            return
+        }
+        adSkipAnalysisJob?.cancel()
+        adSkipAnalysisJob = null
+        fingerprintObserverJob?.cancel()
+        fingerprintObserverJob = null
+        val generation = adSkipGeneration.incrementAndGet()
+        adSkipState.value = AdSkipState(
+            episodeUuid = episode.uuid,
+            filePath = null,
+            player = player,
+            fileLength = 0L,
+            fileLastModified = 0L,
+            generation = generation,
+            phase = AdSkipPhase.Ready,
+            scanSource = AdSkipScanSource.MINUS_POD,
+        )
     }
 
     fun skipSuggestedAd(interval: AdSkipInterval) {

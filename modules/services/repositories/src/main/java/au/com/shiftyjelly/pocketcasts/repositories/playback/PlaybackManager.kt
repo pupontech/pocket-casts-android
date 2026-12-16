@@ -302,6 +302,7 @@ open class PlaybackManager @Inject constructor(
                     cancelPendingChapterSeek()
                     seekToTimeMsInternal(positionMs, isAdSkipSeek = true)
                 }
+                override fun isMinusPodCutAudioActive(episode: BaseEpisode?): Boolean = minusPodController.isCutAudioActive(episode)
             },
         )
     }

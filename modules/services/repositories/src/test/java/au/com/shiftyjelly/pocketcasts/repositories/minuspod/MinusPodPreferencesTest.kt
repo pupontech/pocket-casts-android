@@ -3,6 +3,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.minuspod
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,6 +34,70 @@ class MinusPodPreferencesTest {
         assertTrue(restored.skippedMinusPodChapters("two").isEmpty())
         restored.setSkippedMinusPodChapters("one", emptySet())
         assertTrue(preferences.skippedMinusPodChapters("one").isEmpty())
+    }
+
+    @Test
+    fun `legacy ad_skip_prefs MinusPod keys migrate once into minuspod_prefs`() {
+        val legacy = FakeSharedPreferences().apply {
+            edit()
+                .putBoolean("minuspod_enabled", true)
+                .putString("minuspod_base_url", "https://old.example.com")
+                .putString("minuspod_feed_key", "oldkey")
+                .putStringSet("minuspod_skipped_ep1", mutableSetOf("0", "1"))
+                .commit()
+        }
+        val target = FakeSharedPreferences()
+
+        MinusPodLegacyPrefsMigration.migrate(target, legacy)
+
+        assertTrue(target.getBoolean("minuspod_enabled", false))
+        assertEquals("https://old.example.com", target.getString("minuspod_base_url", null))
+        assertEquals("oldkey", target.getString("minuspod_feed_key", null))
+        assertEquals(setOf("0", "1"), target.getStringSet("minuspod_skipped_ep1", null))
+        assertTrue(target.getBoolean(MinusPodLegacyPrefsMigration.MIGRATED_KEY, false))
+
+        // A second run must not re-copy legacy values that changed afterwards.
+        legacy.edit().putString("minuspod_feed_key", "changed").commit()
+        MinusPodLegacyPrefsMigration.migrate(target, legacy)
+        assertEquals("oldkey", target.getString("minuspod_feed_key", null))
+    }
+
+    @Test
+    fun `legacy migration never overwrites user-updated minuspod_prefs values`() {
+        val legacy = FakeSharedPreferences().apply {
+            edit()
+                .putBoolean("minuspod_enabled", true)
+                .putString("minuspod_base_url", "https://old.example.com")
+                .putString("minuspod_feed_key", "oldkey")
+                .commit()
+        }
+        val target = FakeSharedPreferences().apply {
+            edit()
+                .putBoolean("minuspod_enabled", false)
+                .putString("minuspod_base_url", "https://new.example.com")
+                .commit()
+        }
+
+        MinusPodLegacyPrefsMigration.migrate(target, legacy)
+
+        assertFalse(target.getBoolean("minuspod_enabled", true))
+        assertEquals("https://new.example.com", target.getString("minuspod_base_url", null))
+        assertNull(target.getString("minuspod_feed_key", null))
+        assertTrue(target.getBoolean(MinusPodLegacyPrefsMigration.MIGRATED_KEY, false))
+    }
+
+    @Test
+    fun `legacy migration records completion when no legacy MinusPod keys exist`() {
+        val legacy = FakeSharedPreferences().apply {
+            edit().putString("llm_api_key", "unrelated").commit()
+        }
+        val target = FakeSharedPreferences()
+
+        MinusPodLegacyPrefsMigration.migrate(target, legacy)
+
+        assertTrue(target.getBoolean(MinusPodLegacyPrefsMigration.MIGRATED_KEY, false))
+        assertFalse(target.contains("minuspod_enabled"))
+        assertFalse(target.contains("minuspod_base_url"))
     }
 
     @Test

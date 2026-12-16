@@ -64,6 +64,25 @@ class EpisodeTranscriptAdSourceTest {
     }
 
     @Test
+    fun `loadTranscriptQuickly requests publisher transcripts with preferMinusPod disabled`() = runTest {
+        val expected = Transcript.Text(
+            entries = listOf(TranscriptEntry.Text("Publisher", startTimeMs = 0L, endTimeMs = 2_000L)),
+            type = TranscriptType.Vtt,
+            url = "https://example.com/publisher.vtt",
+            isGenerated = false,
+            episodeUuid = "ep-publisher",
+            podcastUuid = "pod-1",
+        )
+        val manager = FakeTranscriptManager(available = true, onLoadTranscript = { expected })
+
+        val result = EpisodeTranscriptAdSource.loadTranscriptQuickly(manager, "ep-publisher")
+
+        assertEquals(expected, result)
+        assertEquals(false, manager.lastObservePreferMinusPod)
+        assertEquals(false, manager.lastLoadPreferMinusPod)
+    }
+
+    @Test
     fun `loadTranscriptQuickly falls back to generated transcript when primary is web`() = runTest {
         val generated = Transcript.Text(
             entries = listOf(TranscriptEntry.Text("Generated", startTimeMs = 0L, endTimeMs = 1_500L)),
@@ -218,11 +237,25 @@ class EpisodeTranscriptAdSourceTest {
         private val onLoadTranscript: suspend () -> Transcript? = { null },
         private val onLoadGenerated: suspend () -> Transcript.Text? = { null },
     ) : TranscriptManager {
-        override fun observeIsTranscriptAvailable(episodeUuid: String): Flow<Boolean> = flowOf(available)
+        var lastObservePreferMinusPod: Boolean? = null
+        var lastLoadPreferMinusPod: Boolean? = null
+
+        override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean): Flow<Boolean> {
+            lastObservePreferMinusPod = preferMinusPod
+            return flowOf(available)
+        }
+
         override fun observeIsGeneratedTranscriptAvailable(episodeUuid: String): Flow<Boolean> = flowOf(generatedAvailable)
-        override suspend fun loadTranscript(episodeUuid: String): Transcript? = onLoadTranscript()
+
+        override suspend fun loadTranscript(episodeUuid: String, preferMinusPod: Boolean): Transcript? {
+            lastLoadPreferMinusPod = preferMinusPod
+            return onLoadTranscript()
+        }
+
         override suspend fun loadGeneratedTranscript(episodeUuid: String): Transcript.Text? = onLoadGenerated()
+
         override suspend fun loadGeneratedChapters(episodeUuid: String): GeneratedChaptersResult = GeneratedChaptersResult.Unavailable
+
         override fun resetInvalidTranscripts(episodeUuid: String) = Unit
     }
 }

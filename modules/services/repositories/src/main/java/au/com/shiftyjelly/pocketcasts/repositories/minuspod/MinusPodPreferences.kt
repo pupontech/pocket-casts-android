@@ -78,7 +78,12 @@ class MinusPodPreferences(
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-    )
+    ) {
+        MinusPodLegacyPrefsMigration.migrate(
+            target = preferences,
+            legacy = context.getSharedPreferences(MinusPodLegacyPrefsMigration.LEGACY_PREFS_NAME, Context.MODE_PRIVATE),
+        )
+    }
 
     private val _changes = MutableStateFlow(0L)
 

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ad_skip_source_minuspod">MinusPod</string>
+    <string name="ad_skip_minuspod_active">MinusPod active</string>
+</resources>

@@ -475,6 +475,50 @@ class AdSkipPlaybackControllerTest {
         verify(fixture.host).ensureChaptersObserved("episode")
     }
 
+    @Test
+    fun `MinusPod cut audio suppresses analysis and reports MINUS_POD source`() = runTest {
+        val flags = mock<FeatureProvider>()
+        whenever(flags.hasFeature(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenReturn(true)
+        whenever(flags.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)).thenReturn(true)
+        FeatureFlag.initialize(listOf(flags))
+
+        val context = mock<Context>()
+        val packages = mock<PackageManager>()
+        whenever(context.packageManager).thenReturn(packages)
+        whenever(context.packageName).thenReturn("test")
+        whenever(packages.getApplicationInfo("test", PackageManager.GET_META_DATA)).thenReturn(mock<ApplicationInfo>())
+        val episode = mock<PodcastEpisode>()
+        whenever(episode.uuid).thenReturn("ep-mp")
+        whenever(episode.podcastUuid).thenReturn("pod-mp")
+        whenever(episode.isAudio).thenReturn(true)
+        val player = mock<Player>()
+        val host = mock<AdSkipPlaybackController.Host>()
+        whenever(host.getCurrentEpisode()).thenReturn(episode)
+        whenever(host.currentPlayer()).thenReturn(player)
+        whenever(host.playbackScope).thenReturn(backgroundScope)
+        whenever(host.isPlaying()).thenReturn(true)
+        whenever(host.isCastConnected()).thenReturn(false)
+        whenever(host.currentPlaybackState()).thenReturn(PlaybackState(durationMs = 300_000, positionMs = 0))
+        whenever(host.isMinusPodCutAudioActive(episode)).thenReturn(true)
+        val analysis = mock<AdSkipAnalysis>()
+        whenever(analysis.modelState).thenReturn(MutableStateFlow(EnglishAdSpeechModel.State.Installed))
+        whenever(analysis.fingerprintMappingVersion).thenReturn(MutableStateFlow(0L))
+        val prefs = mock<AdSkipPreferences>()
+        whenever(prefs.changes).thenReturn(MutableStateFlow(0L))
+        whenever(prefs.getLlmConfig()).thenReturn(LlmConfig(false, LlmProvider.OPENAI, "", "", ""))
+        whenever(prefs.getAsrModelPreset()).thenReturn(AsrModelPreset.ZIPFORMER_SMALL)
+        whenever(prefs.getPodcastMode("pod-mp")).thenReturn(PodcastAdSkipMode.AUTO)
+
+        val controller = AdSkipPlaybackController(context, backgroundScope, analysis, prefs)
+        controller.bind(host)
+        controller.onEpisodeChanged("ep-mp")
+        controller.prepare(episode, false)
+        runCurrent()
+
+        assertEquals(AdSkipUiStatus.Ready(0, null, AdSkipScanSource.MINUS_POD), controller.adSkipStatus.value)
+        verify(analysis, never()).fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())
+    }
+
     private suspend fun fixture(
         scope: CoroutineScope,
         file: File? = null,

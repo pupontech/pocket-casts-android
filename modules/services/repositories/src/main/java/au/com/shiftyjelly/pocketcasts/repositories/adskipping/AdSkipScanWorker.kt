@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.audio.SponsorSkipperAudio
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.sponsorsieve.SponsorSieveClassifier
+import au.com.shiftyjelly.pocketcasts.repositories.minuspod.isMinusPodDownload
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
@@ -47,6 +48,10 @@ class AdSkipScanWorker @AssistedInject constructor(
         val podcastUuid = inputData.getString(PODCAST_UUID_KEY)
         val filePath = inputData.getString(FILE_PATH_KEY) ?: return Result.success()
         if (!FeatureFlag.isEnabled(Feature.LOCAL_DOWNLOAD_AD_SKIP)) return Result.success()
+        if (isMinusPodDownload(episodeUuid, filePath)) {
+            Timber.i("AdSkipScanWorker: skipping scan for %s (MinusPod cut download)", episodeUuid)
+            return Result.success()
+        }
         if (!podcastUuid.isNullOrBlank() && adSkipPreferences.getPodcastMode(podcastUuid) == PodcastAdSkipMode.OFF) {
             Timber.i("AdSkipScanWorker: skipping scan for %s (podcast override OFF)", episodeUuid)
             return Result.success()

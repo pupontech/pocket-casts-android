@@ -92,6 +92,14 @@ class AdSkipScanWorkerTest {
         verify(analysis, never()).backgroundScan(file, episodeContext)
     }
 
+    @Test
+    fun `MinusPod cut downloads are skipped without running any analysis`() = runTest {
+        val file = temporaryFolder.newFile("episode.minuspod.mp3")
+
+        assertEquals(Result.success(), worker(file).doWork())
+        verifyNoInteractions(analysis, model)
+    }
+
     private fun worker(file: File, attempt: Int = 0): AdSkipScanWorker {
         val factory = object : WorkerFactory() {
             override fun createWorker(
