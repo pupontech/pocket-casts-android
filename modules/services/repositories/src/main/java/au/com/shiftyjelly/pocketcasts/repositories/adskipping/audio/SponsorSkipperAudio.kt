@@ -29,7 +29,9 @@ object SponsorSkipperAudio {
     private const val IDLE_UNLOAD_MS = 60_000L
     private val installMutex = Mutex()
     private val scanMutex = Mutex()
-    private val inferenceCache = InferenceCache(CoroutineScope(SupervisorJob() + Dispatchers.IO), ::SponsorInference)
+    private val inferenceCache = InferenceCache(CoroutineScope(SupervisorJob() + Dispatchers.IO)) { dir ->
+        SponsorInference(dir, cacheOptimizedModel = true)
+    }
     private val hashes = mapOf(
         "sensevoice_encoder.onnx" to "c9e6e4eee9361bc2c1c03cd583c47e1380f4a17307ff7cb59f68a2c2f802b339",
         "sponsor_head.onnx" to "84e585a8db24ff0dd588b953c66d3312619a9d9f54b1c6307ba0505854aa924f",
@@ -133,21 +135,17 @@ object SponsorSkipperAudio {
         scanMutex.withLock {
             if (shouldYield()) throw CancellationException("SponsorSkipperNet scan yielded")
             val directory = modelDirectory(context)
-            val pcm = File.createTempFile("sponsorskipper-", ".pcm", context.cacheDir)
             val started = System.nanoTime()
-            try {
-                val samples = SponsorAudioDecoder.decode(file, pcm, onProgress, shouldYield)
-                val intervals = inferenceCache.withModel(directory) { it.infer(pcm, onProgress, shouldYield) }
-                Timber.i(
-                    "SponsorSkipperNet v1.1: %.1fs audio, %.1fs CPU scan, %d sponsor intervals",
-                    samples / 16000.0,
-                    (System.nanoTime() - started) / 1e9,
-                    intervals.size,
-                )
-                intervals
-            } finally {
-                pcm.delete()
+            val (samples, intervals) = inferenceCache.withModel(directory) {
+                it.inferAudioFile(file, onProgress, shouldYield)
             }
+            Timber.i(
+                "SponsorSkipperNet v1.1: %.1fs audio, %.1fs CPU scan, %d sponsor intervals",
+                samples / 16000.0,
+                (System.nanoTime() - started) / 1e9,
+                intervals.size,
+            )
+            intervals
         }
     }
 

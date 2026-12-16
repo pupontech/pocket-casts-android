@@ -271,6 +271,7 @@ open class PlaybackManager @Inject constructor(
                 override fun currentPlaybackState(): PlaybackState = playbackStateRelay.blockingFirst()
                 override fun isPlaying(): Boolean = this@PlaybackManager.isPlaying()
                 override suspend fun isCastConnected(): Boolean = castManager.isConnected()
+                override val isCastConnectedFlow: StateFlow<Boolean> get() = castManager.isConnectedFlow
                 override fun isSleepBoundaryActive(): Boolean = isSleepAfterEpisodeEnabled() || isSleepAfterChapterEnabled()
                 override fun crossesSleepBoundary(fromMs: Long, targetMs: Long): Boolean {
                     val state = playbackStateRelay.blockingFirst()

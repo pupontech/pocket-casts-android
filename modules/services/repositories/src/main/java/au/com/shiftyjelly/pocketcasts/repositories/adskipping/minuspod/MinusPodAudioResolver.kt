@@ -23,8 +23,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,6 +115,8 @@ class MinusPodAudioResolver internal constructor(
     private var opmlCache: CachedOpml? = null
 
     private val rssCache = ConcurrentHashMap<String, CachedRss>()
+    private val inFlightOpml = ConcurrentHashMap<String, CompletableDeferred<List<MinusPodFeed>?>>()
+    private val inFlightRss = ConcurrentHashMap<String, CompletableDeferred<List<MinusPodItem>?>>()
 
     fun clearCache() {
         cacheGeneration.incrementAndGet()
@@ -215,34 +220,82 @@ class MinusPodAudioResolver internal constructor(
     }
 
     private suspend fun getFeeds(config: MinusPodConfig): List<MinusPodFeed>? {
-        val now = clockMs()
         val key = "${config.normalizedBaseUrl}|${config.feedKey}"
-        val cached = opmlCache
-        if (cached != null && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
-            return cached.feeds
+        while (true) {
+            val now = clockMs()
+            val cached = opmlCache
+            if (cached != null && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
+                return cached.feeds
+            }
+            val deferred = CompletableDeferred<List<MinusPodFeed>?>()
+            val existing = inFlightOpml.putIfAbsent(key, deferred)
+            if (existing != null) {
+                try {
+                    return existing.await()
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    inFlightOpml.remove(key, existing)
+                    continue
+                }
+            }
+            return try {
+                val gen = cacheGeneration.get()
+                val xml = fetchText(buildOpmlUrl(config))
+                val feeds = xml?.let(::parseOpml)
+                if (feeds != null && cacheGeneration.get() == gen) {
+                    opmlCache = CachedOpml(cacheKey = key, fetchedAtMs = clockMs(), feeds = feeds)
+                }
+                deferred.complete(feeds)
+                feeds
+            } catch (error: CancellationException) {
+                deferred.cancel(error)
+                throw error
+            } catch (error: Throwable) {
+                deferred.completeExceptionally(error)
+                throw error
+            } finally {
+                inFlightOpml.remove(key, deferred)
+            }
         }
-        val gen = cacheGeneration.get()
-        val xml = fetchText(buildOpmlUrl(config)) ?: return null
-        val feeds = parseOpml(xml)
-        if (cacheGeneration.get() == gen) {
-            opmlCache = CachedOpml(cacheKey = key, fetchedAtMs = now, feeds = feeds)
-        }
-        return feeds
     }
 
     private suspend fun getItems(feedUrl: String): List<MinusPodItem>? {
-        val now = clockMs()
-        val cached = rssCache[feedUrl]
-        if (cached != null && now - cached.fetchedAtMs < RSS_TTL_MS) {
-            return cached.items
+        while (true) {
+            val now = clockMs()
+            val cached = rssCache[feedUrl]
+            if (cached != null && now - cached.fetchedAtMs < RSS_TTL_MS) {
+                return cached.items
+            }
+            val deferred = CompletableDeferred<List<MinusPodItem>?>()
+            val existing = inFlightRss.putIfAbsent(feedUrl, deferred)
+            if (existing != null) {
+                try {
+                    return existing.await()
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    inFlightRss.remove(feedUrl, existing)
+                    continue
+                }
+            }
+            return try {
+                val gen = cacheGeneration.get()
+                val xml = fetchText(feedUrl)
+                val items = xml?.let(::parseRss)
+                if (items != null && cacheGeneration.get() == gen) {
+                    rssCache[feedUrl] = CachedRss(fetchedAtMs = clockMs(), items = items)
+                }
+                deferred.complete(items)
+                items
+            } catch (error: CancellationException) {
+                deferred.cancel(error)
+                throw error
+            } catch (error: Throwable) {
+                deferred.completeExceptionally(error)
+                throw error
+            } finally {
+                inFlightRss.remove(feedUrl, deferred)
+            }
         }
-        val gen = cacheGeneration.get()
-        val xml = fetchText(feedUrl) ?: return null
-        val items = parseRss(xml)
-        if (cacheGeneration.get() == gen) {
-            rssCache[feedUrl] = CachedRss(fetchedAtMs = now, items = items)
-        }
-        return items
     }
 
     private suspend fun fetchText(url: String): String? = execute(Request.Builder().url(url).build()) { response ->

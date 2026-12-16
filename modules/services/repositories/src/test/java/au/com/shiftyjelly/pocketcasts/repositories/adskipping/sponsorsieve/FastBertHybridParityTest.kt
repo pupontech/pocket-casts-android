@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -109,14 +110,46 @@ class FastBertHybridParityTest {
         }
         assertTrue("Expected sponsor break detection, got $firstRun", firstRun.isNotEmpty())
         assertTrue("Detected interval should overlap ad region (36s..71s): $firstRun", firstRun.any { it.startMs < 71_000L && it.endMs > 36_000L })
-        assertTrue(File(copyDir, "tiny/model_optimized.ort").length() > 0L)
-        assertTrue(File(copyDir, "minilm6l/model_optimized.ort").length() > 0L)
+        val tinyCache = File(copyDir, "tiny/model_optimized.ort")
+        val verifierCache = File(copyDir, "minilm6l/model_optimized.ort")
+        assertTrue(tinyCache.length() > 0L)
+        assertTrue(verifierCache.length() > 0L)
+        val tinyModifiedBefore = tinyCache.lastModified()
+        val verifierModifiedBefore = verifierCache.lastModified()
 
-        // Second run reuses cached .ort graphs and produces identical intervals.
+        // Second run reuses cached .ort graphs without rebuilding and produces identical intervals.
         val secondRun = FastBertHybridInference(copyDir, cacheOptimizedModel = true).use { engine ->
             engine.infer(utterances)
         }
         assertEquals(firstRun, secondRun)
+        assertEquals("Expected tiny .ort graph to be reused, not rebuilt", tinyModifiedBefore, tinyCache.lastModified())
+        assertEquals("Expected minilm6l .ort graph to be reused, not rebuilt", verifierModifiedBefore, verifierCache.lastModified())
+
+        // Ad-free transcript should not eagerly open/optimize the MiniLM-6L verifier session.
+        val cleanCopyDir = temp.newFolder()
+        listOf("tiny/model_int8.onnx", "tiny/config.json", "minilm6l/model_int8.onnx", "minilm6l/config.json", "tokenizer.json")
+            .forEach { rel ->
+                val dest = File(cleanCopyDir, rel)
+                dest.parentFile?.mkdirs()
+                File(source, rel).copyTo(dest)
+            }
+        val cleanUtterances = List(12) { index ->
+            NumberedUtterance(
+                index,
+                index * 6_000L,
+                (index + 1) * 6_000L,
+                "We analyzed the quarterly engineering metrics and discussed software architecture changes.",
+            )
+        }
+        val cleanRun = FastBertHybridInference(cleanCopyDir, cacheOptimizedModel = true).use { engine ->
+            engine.infer(cleanUtterances)
+        }
+        assertTrue("Expected no ads for clean transcript, got $cleanRun", cleanRun.isEmpty())
+        assertTrue(File(cleanCopyDir, "tiny/model_optimized.ort").length() > 0L)
+        assertFalse(
+            "Verifier should remain unopened when scout finds no candidates",
+            File(cleanCopyDir, "minilm6l/model_optimized.ort").exists(),
+        )
 
         // Cooperative yield cancels cleanly.
         val yielded = runCatching {

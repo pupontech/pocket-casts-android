@@ -312,7 +312,7 @@ class AdSkipPlaybackControllerTest {
         val chapters = sponsorChapters(50, 60)
         fixture.controller.applySponsorChapters(chapters)
         whenever {
-            fixture.analysis.fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+            fixture.analysis.fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())
         } doSuspendableAnswer { invocation ->
             assertEquals(listOf(50_000L, 60_000L), invocation.getArgument<List<Long>>(5))
             assertEquals(listOf(50_000L..60_000L), invocation.getArgument<List<LongRange>>(8))
@@ -348,7 +348,7 @@ class AdSkipPlaybackControllerTest {
         val fixture = fixture(backgroundScope, file)
         val finishPrePass = CompletableDeferred<Unit>()
         whenever {
-            fixture.analysis.fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())
+            fixture.analysis.fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())
         } doSuspendableAnswer {
             finishPrePass.await()
             FastAdAnalysisResult(emptyList(), false, false, false)
@@ -591,7 +591,7 @@ class AdSkipPlaybackControllerTest {
     )
 
     private suspend fun AdSkipAnalysis.stubFastResult(result: FastAdAnalysisResult) {
-        whenever(fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), any(), any())).thenReturn(result)
+        whenever(fastAnalysis(any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())).thenReturn(result)
     }
 
     private inner class Fixture(
