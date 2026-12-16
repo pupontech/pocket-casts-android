@@ -18,6 +18,7 @@ class MinusPodEpisodeDownload @Inject constructor(
     @ApplicationContext private val context: Context,
     private val resolver: MinusPodAudioResolver,
     private val fileStorage: FileStorage,
+    private val minusPodChapters: MinusPodChapterProvider,
 ) {
     /** A null result selects the normal publisher download path in the worker. */
     internal fun downloadIfAvailable(
@@ -44,6 +45,7 @@ class MinusPodEpisodeDownload @Inject constructor(
         return when (result) {
             is EpisodeDownloader.Result.Success -> {
                 if (!isStopped() && stagingFile.renameTo(file)) {
+                    runCatching { runBlocking { minusPodChapters.prefetchForDownload(episode, file) } }
                     EpisodeDownloader.Result.Success(file)
                 } else {
                     stagingFile.delete()

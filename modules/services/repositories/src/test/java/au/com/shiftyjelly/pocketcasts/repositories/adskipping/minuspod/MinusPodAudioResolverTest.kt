@@ -335,6 +335,65 @@ class MinusPodAudioResolverTest {
         assertEquals(2, requests.size)
     }
 
+    @Test
+    fun `resolves same-origin podcast chapters and itunes duration without probing audio`() = runBlocking {
+        val prefs = mock<AdSkipPreferences>()
+        whenever(prefs.getMinusPodConfig()).thenReturn(
+            MinusPodConfig(enabled = true, baseUrl = "https://minuspod.example.com", feedKey = "secret123"),
+        )
+        val podcast = Podcast(uuid = "pod-1", title = "Pivot")
+        val xml = """
+            <rss xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:other="https://example.com/">
+              <channel><item>
+                <title>Chaptered Episode</title>
+                <guid>chapters001</guid>
+                <itunes:duration>01:02:03</itunes:duration>
+                <enclosure url="/episodes/chapters001.mp3?key=secret123" type="audio/mpeg"/>
+                <podcast:chapters url="/chapters/chapters001.json?key=secret123" type="Application/JSON+Chapters; charset=utf-8"/>
+                <podcast:chapters url="https://publisher.example/chapters.json" type="application/json+chapters"/>
+                <other:chapters url="/wrong-namespace.json" type="application/json+chapters"/>
+              </item></channel>
+            </rss>
+        """.trimIndent()
+        val requests = mutableListOf<String>()
+        val resolver = MinusPodAudioResolver(
+            adSkipPreferences = prefs,
+            findPodcastByUuid = { podcast },
+            mediaClient = Lazy {
+                fakeCallFactory { url ->
+                    requests += url
+                    when {
+                        url.contains("/opml/") -> 200 to sampleOpml
+                        url.contains("/pivot?") -> 200 to xml
+                        else -> error("Unexpected request")
+                    }
+                }
+            },
+            clockMs = { 1_000_000L },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        val resolved = resolver.resolveEpisodeChapters(
+            PodcastEpisode(uuid = "ep-1", podcastUuid = "pod-1", title = "Chaptered Episode", publishedDate = Date()),
+        )
+
+        assertEquals(
+            MinusPodAudioResolver.ResolvedChapters(
+                links = listOf(
+                    MinusPodAudioResolver.ChaptersLink(
+                        url = "https://minuspod.example.com/chapters/chapters001.json?key=secret123",
+                        mimeType = "application/json+chapters",
+                    ),
+                ),
+                durationMs = 3_723_000L,
+            ),
+            resolved,
+        )
+        assertEquals(2, requests.size)
+        assertEquals(95_000L, MinusPodAudioResolver.parseItunesDurationMs("1:35"))
+        assertEquals(42_500L, MinusPodAudioResolver.parseItunesDurationMs("42.5"))
+        assertNull(MinusPodAudioResolver.parseItunesDurationMs("not-a-duration"))
+    }
+
     private fun fakeCallFactory(handler: (String) -> Pair<Int, String>): Call.Factory = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()

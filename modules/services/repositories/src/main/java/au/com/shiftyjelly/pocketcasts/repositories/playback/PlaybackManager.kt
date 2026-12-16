@@ -2031,7 +2031,7 @@ open class PlaybackManager @Inject constructor(
             }
         }
 
-        if (adSkipController.isMinusPodAudio(episode)) return
+        if (adSkipController.onMinusPodDurationAvailable(episode, durationMs.toLong())) return
         val playerDurationSecs = durationMs.toDouble() / 1000.0
         episodeManager.updateDurationBlocking(episode, playerDurationSecs, true)
     }
@@ -2050,6 +2050,9 @@ open class PlaybackManager @Inject constructor(
 
     private fun onMetadataAvailable(episodeMetadata: EpisodeFileMetadata) {
         playbackStateRelay.blockingFirst().let { playbackState ->
+            val episode = getCurrentEpisode() ?: return@let
+            if (episode.uuid != playbackState.episodeUuid) return@let
+            if (adSkipController.onMinusPodMetadataAvailable(episode, episodeMetadata)) return@let
             launch {
                 val dbChapters = episodeMetadata.chapters.map { chapter ->
                     DbChapter(
