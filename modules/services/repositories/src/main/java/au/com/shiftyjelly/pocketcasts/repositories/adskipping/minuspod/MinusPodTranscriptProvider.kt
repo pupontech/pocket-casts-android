@@ -12,9 +12,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.Buffer
@@ -92,5 +96,17 @@ class MinusPodTranscriptProvider @Inject constructor(
     companion object {
         private const val LOAD_TIMEOUT_MS = 12_000L
         private const val CACHE_TTL_MS = 3 * 60 * 1_000L
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun MinusPodTranscriptProvider.observeAvailableWithFallback(
+    episodeUuid: String,
+    original: Flow<Boolean>,
+): Flow<Boolean> = original.distinctUntilChanged().flatMapLatest { available ->
+    if (available) {
+        flowOf(true)
+    } else {
+        observeAvailable(episodeUuid).onStart { emit(false) }
     }
 }
