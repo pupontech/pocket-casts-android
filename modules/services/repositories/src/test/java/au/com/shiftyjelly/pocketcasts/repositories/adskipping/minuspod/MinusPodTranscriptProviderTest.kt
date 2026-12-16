@@ -4,6 +4,7 @@ import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptType
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.MinusPodConfig
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.repositories.transcript.TranscriptParser
 import java.io.IOException
@@ -24,7 +25,11 @@ import org.mockito.kotlin.whenever
 class MinusPodTranscriptProviderTest {
     private val resolver = mock<MinusPodAudioResolver>()
     private val episodeManager = mock<EpisodeManager>()
-    private val preferences = mock<AdSkipPreferences>()
+    private val preferences = mock<AdSkipPreferences>().apply {
+        whenever(getMinusPodConfig()).thenReturn(
+            MinusPodConfig(enabled = true, baseUrl = "https://minuspod.example", feedKey = "test"),
+        )
+    }
     private val parser = object : TranscriptParser {
         override val type = TranscriptType.Vtt
         override fun parse(source: okio.BufferedSource): Result<List<TranscriptEntry>> {

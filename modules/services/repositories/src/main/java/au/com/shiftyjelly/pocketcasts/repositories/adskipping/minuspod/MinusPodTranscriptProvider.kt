@@ -13,6 +13,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,11 +29,19 @@ class MinusPodTranscriptProvider @Inject constructor(
 ) {
     private val cache = LruCache<String, CachedTranscript>(10)
 
-    fun observeAvailable(episodeUuid: String): Flow<Boolean> = preferences.changes.map {
-        links(episodeUuid).any { supports(it.mimeType) }
-    }
+    fun observeAvailable(episodeUuid: String): Flow<Boolean> = preferences.changes
+        .map { preferences.getMinusPodConfig() }
+        .distinctUntilChanged()
+        .map { config ->
+            if (!config.isConfigured) {
+                false
+            } else {
+                links(episodeUuid).any { supports(it.mimeType) }
+            }
+        }
 
     suspend fun loadTranscript(episodeUuid: String): Transcript.Text? = withContext(Dispatchers.IO) {
+        if (!preferences.getMinusPodConfig().isConfigured) return@withContext null
         withTimeoutOrNull(LOAD_TIMEOUT_MS) { loadFromMinusPod(episodeUuid) }
     }
 

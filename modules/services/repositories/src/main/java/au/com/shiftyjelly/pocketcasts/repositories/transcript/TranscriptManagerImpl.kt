@@ -36,13 +36,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
@@ -75,11 +78,16 @@ class TranscriptManagerImpl @Inject constructor(
     private val metaAdapter = moshi.adapter(EpisodeMetaResponse::class.java)
     private val generatedChaptersLoads = ConcurrentHashMap<String, Deferred<GeneratedChaptersResult>>()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean): Flow<Boolean> {
-        val original = transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }
+        val original = transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }.distinctUntilChanged()
         if (!preferMinusPod) return original
-        return combine(original, minusPodTranscripts.observeAvailable(episodeUuid).onStart { emit(false) }) { available, minusPod ->
-            available || minusPod
+        return original.flatMapLatest { available ->
+            if (available) {
+                flowOf(true)
+            } else {
+                minusPodTranscripts.observeAvailable(episodeUuid).onStart { emit(false) }
+            }
         }
     }
 

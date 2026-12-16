@@ -60,16 +60,38 @@ internal object SponsorAudioFeatures {
         FftStage(length, real, imag)
     }
 
+    internal class Scratch {
+        val real = DoubleArray(FFT)
+        val imag = DoubleArray(FFT)
+        val power = DoubleArray(FFT / 2)
+        val subLogs = DoubleArray(10)
+        val melMeans = DoubleArray(MELS)
+    }
+
     fun fbank(
         samples: FloatArray,
         sampleCount: Int = samples.size,
     ): Array<FloatArray> {
+        val flat = fbankFlat(samples, sampleCount)
+        val frames = flat.size / MELS
+        return Array(frames) { frame ->
+            flat.copyOfRange(frame * MELS, (frame + 1) * MELS)
+        }
+    }
+
+    fun fbankFlat(
+        samples: FloatArray,
+        sampleCount: Int = samples.size,
+        scratch: Scratch = Scratch(),
+    ): FloatArray {
         require(sampleCount in 0..samples.size)
-        if (sampleCount < FRAME) return emptyArray()
-        val real = DoubleArray(FFT)
-        val imag = DoubleArray(FFT)
-        val power = DoubleArray(FFT / 2)
-        return Array(1 + (sampleCount - FRAME) / SHIFT) { frame ->
+        if (sampleCount < FRAME) return FloatArray(0)
+        val frameCount = 1 + (sampleCount - FRAME) / SHIFT
+        val output = FloatArray(frameCount * MELS)
+        val real = scratch.real
+        val imag = scratch.imag
+        val power = scratch.power
+        for (frame in 0 until frameCount) {
             val start = frame * SHIFT
             var mean = 0.0
             for (i in 0 until FRAME) mean += samples[start + i] * 32768.0
@@ -84,13 +106,17 @@ internal object SponsorAudioFeatures {
             }
             fft(real, imag)
             for (i in power.indices) power[i] = real[i] * real[i] + imag[i] * imag[i]
-            FloatArray(MELS) { band ->
+            val base = frame * MELS
+            for (band in 0 until MELS) {
                 val bank = banks[band]
+                val weights = bank.weights
+                val startBin = bank.startBin
                 var energy = 0.0
-                for (bin in bank.startBin until bank.endBin) energy += power[bin] * bank.weights[bin - bank.startBin]
-                ln(energy.coerceAtLeast(1.1920928955078125e-7)).toFloat()
+                for (bin in startBin until bank.endBin) energy += power[bin] * weights[bin - startBin]
+                output[base + band] = ln(energy.coerceAtLeast(1.1920928955078125e-7)).toFloat()
             }
         }
+        return output
     }
 
     fun lfr(
@@ -100,13 +126,36 @@ internal object SponsorAudioFeatures {
     ): FloatArray {
         require(means.size == 560 && scales.size == 560)
         if (fbank.isEmpty()) return FloatArray(0)
-        val frames = (fbank.size + 5) / 6
-        return FloatArray(frames * 560) { index ->
-            val frame = index / 560
-            val channel = index % 560
-            val source = (frame * 6 + channel / MELS - 3).coerceIn(fbank.indices)
-            (fbank[source][channel % MELS] + means[channel]) * scales[channel]
+        val flat = FloatArray(fbank.size * MELS)
+        for (i in fbank.indices) fbank[i].copyInto(flat, i * MELS)
+        return lfrFlat(flat, fbank.size, means, scales)
+    }
+
+    fun lfrFlat(
+        fbankFlat: FloatArray,
+        frameCount: Int,
+        means: FloatArray,
+        scales: FloatArray,
+    ): FloatArray {
+        require(means.size == 560 && scales.size == 560)
+        if (frameCount <= 0) return FloatArray(0)
+        val outFrames = (frameCount + 5) / 6
+        val lastFrame = frameCount - 1
+        val output = FloatArray(outFrames * 560)
+        var outOffset = 0
+        for (frame in 0 until outFrames) {
+            val baseSrc = frame * 6 - 3
+            var channel = 0
+            for (tap in 0 until 7) {
+                val srcFrame = (baseSrc + tap).coerceIn(0, lastFrame)
+                val srcOffset = srcFrame * MELS
+                for (m in 0 until MELS) {
+                    output[outOffset++] = (fbankFlat[srcOffset + m] + means[channel]) * scales[channel]
+                    channel++
+                }
+            }
         }
+        return output
     }
 
     fun acoustic(
@@ -116,12 +165,31 @@ internal object SponsorAudioFeatures {
         bin: Int,
         sampleCount: Int = samples.size,
     ): FloatArray {
+        val flat = FloatArray(fb.size * MELS)
+        for (i in fb.indices) fb[i].copyInto(flat, i * MELS)
+        val out = FloatArray(8)
+        acousticInto(samples, flat, fb.size, startSec, bin, sampleCount, out, 0)
+        return out
+    }
+
+    fun acousticInto(
+        samples: FloatArray,
+        fbFlat: FloatArray,
+        fbFrameCount: Int,
+        startSec: Double,
+        bin: Int,
+        sampleCount: Int,
+        dest: FloatArray,
+        destOffset: Int,
+        scratch: Scratch = Scratch(),
+    ) {
         require(sampleCount in 0..samples.size)
+        for (i in 0 until 8) dest[destOffset + i] = 0f
         val t0 = bin * 0.25 - startSec
         val t1 = t0 + 0.25
         val s0 = Math.rint(t0 * 16000).toInt().coerceIn(0, sampleCount)
         val s1 = Math.rint(t1 * 16000).toInt().coerceIn(0, sampleCount)
-        if (s1 <= s0) return FloatArray(8)
+        if (s1 <= s0) return
 
         fun rms(
             a: Int,
@@ -131,10 +199,11 @@ internal object SponsorAudioFeatures {
             for (i in a until b) sum += samples[i].toDouble() * samples[i]
             return sqrt(sum / (b - a))
         }
-        val out = FloatArray(8)
-        out[0] = ((log10(rms(s0, s1) + 1e-5) + 2.5) / 2).coerceIn(-2.0, 2.0).toFloat()
+        dest[destOffset] = ((log10(rms(s0, s1) + 1e-5) + 2.5) / 2).coerceIn(-2.0, 2.0).toFloat()
         val subLength = maxOf(1, (s1 - s0) / 10)
-        val logs = mutableListOf<Double>()
+        val logs = scratch.subLogs
+        var logCount = 0
+        var logSum = 0.0
         var silent = 0
         for (k in 0 until 10) {
             val a = s0 + k * subLength
@@ -142,38 +211,64 @@ internal object SponsorAudioFeatures {
             val b = if (k == 9) s1 else minOf(s1, a + subLength)
             val r = rms(a, b)
             if (r < 0.008) silent++
-            logs += log10(r + 1e-5)
+            val l = log10(r + 1e-5)
+            logs[logCount++] = l
+            logSum += l
         }
-        out[1] = silent.toFloat() / logs.size
-        val logMean = logs.average()
-        out[2] = sqrt(logs.sumOf { (it - logMean) * (it - logMean) } / logs.size).coerceIn(0.0, 2.0).toFloat()
+        dest[destOffset + 1] = silent.toFloat() / logCount
+        val logMean = logSum / logCount
+        var logVarSum = 0.0
+        for (i in 0 until logCount) {
+            val d = logs[i] - logMean
+            logVarSum += d * d
+        }
+        dest[destOffset + 2] = sqrt(logVarSum / logCount).coerceIn(0.0, 2.0).toFloat()
         var crossings = 0
         for (i in s0 until s1 - 1) if ((samples[i] >= 0) != (samples[i + 1] >= 0)) crossings++
-        out[3] = (crossings * 4.0 / maxOf(1, s1 - s0 - 1)).coerceIn(0.0, 2.0).toFloat()
-        val f0 = ceil((t0 - 0.0125 - 1e-9) / 0.01).toInt().coerceIn(0, fb.size)
-        val f1 = ceil((t1 - 0.0125 - 1e-9) / 0.01).toInt().coerceIn(0, fb.size)
+        dest[destOffset + 3] = (crossings * 4.0 / maxOf(1, s1 - s0 - 1)).coerceIn(0.0, 2.0).toFloat()
+        val f0 = ceil((t0 - 0.0125 - 1e-9) / 0.01).toInt().coerceIn(0, fbFrameCount)
+        val f1 = ceil((t1 - 0.0125 - 1e-9) / 0.01).toInt().coerceIn(0, fbFrameCount)
         if (f1 > f0) {
-            val melMeans = DoubleArray(MELS) { m -> (f0 until f1).sumOf { fb[it][m].toDouble() } / (f1 - f0) }
-            val overall = melMeans.average()
-            out[4] = ((melMeans.take(20).average() - overall) / 10).coerceIn(-2.0, 2.0).toFloat()
-            out[5] = ((melMeans.drop(55).average() - overall) / 10).coerceIn(-2.0, 2.0).toFloat()
+            val melMeans = scratch.melMeans
+            val invSpan = f1 - f0
+            var overallSum = 0.0
+            var lowSum = 0.0
+            var highSum = 0.0
+            for (m in 0 until MELS) {
+                var sum = 0.0
+                for (f in f0 until f1) sum += fbFlat[f * MELS + m].toDouble()
+                val mean = sum / invSpan
+                melMeans[m] = mean
+                overallSum += mean
+                if (m < 20) lowSum += mean
+                if (m >= 55) highSum += mean
+            }
+            val overall = overallSum / MELS
+            dest[destOffset + 4] = ((lowSum / 20 - overall) / 10).coerceIn(-2.0, 2.0).toFloat()
+            dest[destOffset + 5] = ((highSum / (MELS - 55) - overall) / 10).coerceIn(-2.0, 2.0).toFloat()
             if (f1 - f0 >= 2) {
                 var flux = 0.0
                 for (f in f0 + 1 until f1) {
+                    val curOff = f * MELS
+                    val prevOff = (f - 1) * MELS
                     var square = 0.0
                     for (m in 0 until MELS) {
-                        val difference = fb[f][m].toDouble() - fb[f - 1][m]
+                        val difference = fbFlat[curOff + m].toDouble() - fbFlat[prevOff + m]
                         square += difference * difference
                     }
                     flux += sqrt(square)
                 }
-                out[6] = (flux / (f1 - f0 - 1) / 30).coerceIn(0.0, 2.5).toFloat()
+                dest[destOffset + 6] = (flux / (f1 - f0 - 1) / 30).coerceIn(0.0, 2.5).toFloat()
             }
-            out[7] = (sqrt(melMeans.sumOf { (it - overall) * (it - overall) } / MELS) / 5)
+            var melVarSum = 0.0
+            for (m in 0 until MELS) {
+                val d = melMeans[m] - overall
+                melVarSum += d * d
+            }
+            dest[destOffset + 7] = (sqrt(melVarSum / MELS) / 5)
                 .coerceIn(0.0, 2.5)
                 .toFloat()
         }
-        return out
     }
 
     fun positions(

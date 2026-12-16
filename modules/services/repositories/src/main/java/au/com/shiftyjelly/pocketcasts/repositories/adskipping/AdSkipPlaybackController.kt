@@ -60,6 +60,7 @@ class AdSkipPlaybackController @Inject constructor(
         fun currentPlaybackState(): PlaybackState
         fun isPlaying(): Boolean
         suspend fun isCastConnected(): Boolean
+        val isCastConnectedFlow: StateFlow<Boolean>? get() = null
         fun isSleepBoundaryActive(): Boolean
         fun crossesSleepBoundary(fromMs: Long, targetMs: Long): Boolean = isSleepBoundaryActive()
         fun ensureChaptersObserved(episodeUuid: String)
@@ -592,7 +593,7 @@ class AdSkipPlaybackController @Inject constructor(
                 } else {
                     emptyList()
                 }
-                if (localFile != null) {
+                if (localFile != null && !SponsorSkipperAudio.enabled) {
                     val newGaps = adSkipAnalysis.currentDaiInsertionGaps(episodeUuid).filter { gap ->
                         scannedGapKeys.none { prev -> gap.first < prev.last && gap.last > prev.first }
                     }
@@ -646,7 +647,8 @@ class AdSkipPlaybackController @Inject constructor(
         }
         if (episode == null || positionMs < 0) return
         val currentPlayer = currentHost.currentPlayer()
-        if (!episode.isAudio || currentPlayer?.isRemote != false || currentHost.isCastConnected()) {
+        val isCastConnected = currentHost.isCastConnectedFlow?.value ?: currentHost.isCastConnected()
+        if (!episode.isAudio || currentPlayer?.isRemote != false || isCastConnected) {
             if (adSkipState.value != null) clear()
             return
         }
@@ -689,7 +691,6 @@ class AdSkipPlaybackController @Inject constructor(
             return
         }
 
-        val durationMs = maxOf(episode.durationMs.toLong(), currentHost.currentPlaybackState().durationMs.toLong())
         val crossesSleep = rawInterval != null && currentHost.crossesSleepBoundary(pos, rawInterval.endMs)
         val activeInterval = if (rawInterval != null && !crossesSleep) rawInterval else null
         val nextAdStartMs = if (matches) {
@@ -704,8 +705,10 @@ class AdSkipPlaybackController @Inject constructor(
             allowAutoSkip &&
             currentHost.isPlaying() &&
             isAutoSkipEnabledFor(episode) &&
-            !state.isSuppressed(activeInterval)
+            !state.isSuppressed(activeInterval) &&
+            !currentHost.isCastConnected()
         ) {
+            val durationMs = maxOf(episode.durationMs.toLong(), currentHost.currentPlaybackState().durationMs.toLong())
             val undo = AutoSkipUndo(
                 skippedFromMs = pos,
                 interval = activeInterval,

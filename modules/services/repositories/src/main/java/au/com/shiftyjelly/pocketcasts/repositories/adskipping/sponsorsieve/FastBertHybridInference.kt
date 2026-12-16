@@ -7,6 +7,7 @@ import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipInterval
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.NumberedUtterance
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.nio.LongBuffer
 import kotlin.math.exp
 import kotlinx.coroutines.CancellationException
@@ -38,12 +39,13 @@ internal class FastBertHybridInference(
     private val sepId = config.optInt("sep_token_id", 102).toLong()
     private val environment = OrtEnvironment.getEnvironment()
     private val tinySession = openSession(tinyDir)
-    private val verifierSession = try {
-        openSession(verifierDir)
-    } catch (error: Throwable) {
-        tinySession.close()
-        throw error
-    }
+    private val verifierLock = Any()
+
+    @Volatile
+    private var verifierSession: OrtSession? = null
+
+    @Volatile
+    private var closed = false
 
     suspend fun infer(
         utterances: List<NumberedUtterance>,
@@ -118,13 +120,14 @@ internal class FastBertHybridInference(
         )
 
         var lastEmitted = emptyList<AdSkipInterval>()
+        val verifier = getOrOpenVerifierSession()
         val verifierProbs = SponsorSieveWindowProbabilities(owner, utterances.size)
         for ((index, start) in selectedStarts.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (shouldYield()) throw CancellationException("Hybrid Fast verifier yielded")
             val end = minOf(totalTokens, start + body)
             val sliceLen = end - start
-            val logits = runWindow(verifierSession, tokenIds, start, sliceLen, reusableIds)
+            val logits = runWindow(verifier, tokenIds, start, sliceLen, reusableIds)
             accumulatePaidAdProbs(logits, start, sliceLen, verifierProbs)
             onProgress(15 + ((index + 1) * 85 / selectedStarts.size).coerceIn(0, 85))
             if (onPartialIntervals != null && index + 1 < selectedStarts.size) {
@@ -202,6 +205,14 @@ internal class FastBertHybridInference(
         }
     }
 
+    private fun getOrOpenVerifierSession(): OrtSession {
+        verifierSession?.let { return it }
+        return synchronized(verifierLock) {
+            check(!closed) { "FastBertHybridInference is closed" }
+            verifierSession ?: openSession(verifierDir).also { verifierSession = it }
+        }
+    }
+
     private fun openSession(modelDir: File): OrtSession {
         val source = File(modelDir, "model_int8.onnx")
         if (!cacheOptimizedModel) {
@@ -211,7 +222,7 @@ internal class FastBertHybridInference(
         }
         val cache = File(modelDir, OPTIMIZED_MODEL_NAME)
         val marker = File(modelDir, OPTIMIZED_MARKER_NAME)
-        val sourceStamp = source.cacheStamp()
+        val sourceStamp = "${source.cacheStamp()}|${environment.version}|${System.getProperty("os.arch")}"
         if (cache.isFile && marker.matchesCacheMarker("$sourceStamp\n${cache.cacheStamp()}")) {
             val cached = runCatching {
                 createOptions(OrtSession.SessionOptions.OptLevel.NO_OPT).use { opts ->
@@ -226,11 +237,17 @@ internal class FastBertHybridInference(
         }
         cache.delete()
         marker.delete()
-        val staged = File(modelDir, "$OPTIMIZED_MODEL_NAME.part")
-        staged.delete()
+        val staged = try {
+            File.createTempFile("model-optimized-", ".ort", modelDir)
+        } catch (_: IOException) {
+            return createOptions().use { opts ->
+                environment.createSession(source.absolutePath, opts)
+            }
+        }
         val session = try {
             createOptions().use { opts ->
                 opts.setOptimizedModelFilePath(staged.absolutePath)
+                opts.addConfigEntry("session.save_model_format", "ORT")
                 environment.createSession(source.absolutePath, opts)
             }
         } catch (error: Throwable) {
@@ -262,7 +279,11 @@ internal class FastBertHybridInference(
     }
 
     override fun close() {
-        runCatching { verifierSession.close() }
+        val verifier = synchronized(verifierLock) {
+            closed = true
+            verifierSession.also { verifierSession = null }
+        }
+        runCatching { verifier?.close() }
         runCatching { tinySession.close() }
     }
 

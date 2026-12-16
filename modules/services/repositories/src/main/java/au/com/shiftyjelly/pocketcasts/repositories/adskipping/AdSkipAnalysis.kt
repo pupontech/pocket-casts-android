@@ -20,6 +20,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +60,13 @@ class AdSkipAnalysis @Inject constructor(
     private val backgroundMutex = Mutex()
     private val foregroundActive = MutableStateFlow(0)
     private val cacheWriteCount = AtomicInteger(0)
+    private val powerManager by lazy { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+
+    @Volatile
+    private var lastPressureCheckNs: Long = Long.MIN_VALUE
+
+    @Volatile
+    private var cachedUnderPressure: Boolean = false
     private val daiWindowCache by lazy { DaiWindowClassificationCache(File(cacheDirectory(), "dai-windows")) }
     private val classifierPackageManager by lazy {
         LocalAdClassifierPackageManager(shadowPackageRoot(), OkHttpClient())
@@ -176,7 +184,7 @@ class AdSkipAnalysis @Inject constructor(
         startHintMs: Long = 0L,
         chapterBoundariesMs: List<Long> = emptyList(),
         onProgress: (Int) -> Unit = {},
-        onPartialIntervals: (List<AdSkipInterval>) -> Unit = {},
+        onPartialIntervals: ((List<AdSkipInterval>) -> Unit)? = null,
         excludedRangesMs: List<LongRange> = emptyList(),
     ): FastAdAnalysisResult = withContext(Dispatchers.IO) {
         // Audio-only SponsorSkipperNet builds evaluate the downloaded audio directly without transcripts.
@@ -212,6 +220,9 @@ class AdSkipAnalysis @Inject constructor(
         } else {
             500L
         }
+        val shouldYieldFast: () -> Boolean = {
+            onPartialIntervals == null && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure())
+        }
         val transcriptResult = runCatching {
             detectTranscriptAds(
                 episodeUuid = episodeUuid,
@@ -222,9 +233,10 @@ class AdSkipAnalysis @Inject constructor(
                 chapterBoundariesMs = chapterBoundariesMs,
                 excludedRangesMs = excludedRangesMs,
                 onProgress = onProgress,
-                onPartialIntervals = { partial ->
-                    onPartialIntervals(mergeAdSkipIntervals(showNotesSponsorIntervals + partial))
+                onPartialIntervals = onPartialIntervals?.let { emit ->
+                    { partial -> emit(mergeAdSkipIntervals(showNotesSponsorIntervals + partial)) }
                 },
+                shouldYield = shouldYieldFast,
             )
         }.getOrElse { error ->
             if (error is CancellationException) throw error
@@ -405,7 +417,8 @@ class AdSkipAnalysis @Inject constructor(
         chapterBoundariesMs: List<Long> = emptyList(),
         excludedRangesMs: List<LongRange> = emptyList(),
         onProgress: (Int) -> Unit = {},
-        onPartialIntervals: (List<AdSkipInterval>) -> Unit = {},
+        onPartialIntervals: ((List<AdSkipInterval>) -> Unit)? = null,
+        shouldYield: () -> Boolean = { false },
     ): TranscriptAdResult {
         val transcript = EpisodeTranscriptAdSource.loadTranscriptQuickly(
             transcriptManager = transcriptManager.get(),
@@ -422,10 +435,13 @@ class AdSkipAnalysis @Inject constructor(
         val referenceIntervals = transcriptCache.getOrClassify(key) {
             when {
                 SponsorSieveClassifier.enabled -> {
-                    // Fast-first cascade: emit sub-50ms rule detections immediately before neural refinement.
-                    val fastRules = AdDetector.detect(segments).asSuggestions()
-                    if (fastRules.isNotEmpty()) {
-                        onPartialIntervals(remapReferenceIntervals(episodeUuid, fastRules))
+                    // Fast-first cascade: emit sub-50ms rule detections immediately before neural refinement
+                    // when a foreground UI observer is listening for partial intervals.
+                    if (onPartialIntervals != null) {
+                        val fastRules = AdDetector.detect(segments).asSuggestions()
+                        if (fastRules.isNotEmpty()) {
+                            onPartialIntervals(remapReferenceIntervals(episodeUuid, fastRules))
+                        }
                     }
                     runSponsorSieve(
                         segments = segments,
@@ -434,9 +450,10 @@ class AdSkipAnalysis @Inject constructor(
                         excludedRangesMs = excludedRangesMs,
                         chapterBoundariesMs = chapterBoundariesMs,
                         onProgress = onProgress,
-                        onPartialIntervals = { partial ->
-                            onPartialIntervals(remapReferenceIntervals(episodeUuid, partial))
+                        onPartialIntervals = onPartialIntervals?.let { emit ->
+                            { partial -> emit(remapReferenceIntervals(episodeUuid, partial)) }
                         },
+                        shouldYield = shouldYield,
                     )
                 }
 
@@ -487,7 +504,13 @@ class AdSkipAnalysis @Inject constructor(
         cleanupLegacyCachesOnce()
         val config = adSkipPreferences.getLlmConfig()
         val fingerprint = fastAdSkipFingerprint(file)
-        val chapterContext = sponsorSieveCacheContext(chapterBoundariesMs, excludedRangesMs)
+        // SponsorSkipperAudio operates purely on decoded audio and ignores chapters, so keep its
+        // cache key identical between background WorkManager scans and foreground Play scans.
+        val chapterContext = if (SponsorSkipperAudio.enabled) {
+            ""
+        } else {
+            sponsorSieveCacheContext(chapterBoundariesMs, excludedRangesMs)
+        }
         val cacheKey = audioCacheKey(fingerprint, config) + chapterContext
         val cacheEntry = cacheFileFor(cacheKey)
         val cached = AdSkipCache.read(cacheEntry)
@@ -497,6 +520,9 @@ class AdSkipAnalysis @Inject constructor(
             return@withContext cached
         }
 
+        // Promote any already-running background scan for this exact cache key BEFORE incrementing
+        // foregroundActive so it finishes cleanly instead of cancelling and discarding work.
+        registry[cacheKey]?.promotedToForeground?.set(true)
         foregroundActive.update { it + 1 }
         try {
             scanInternal(
@@ -576,6 +602,7 @@ class AdSkipAnalysis @Inject constructor(
             val previous = registry.putIfAbsent(cacheKey, scan)
             if (previous != null) {
                 if (!background) {
+                    previous.promotedToForeground.set(true)
                     previous.playheadHint.promote(startHintMs)
                 }
                 try {
@@ -596,6 +623,7 @@ class AdSkipAnalysis @Inject constructor(
                     cacheKey = cacheKey,
                     config = config,
                     background = background,
+                    isPromoted = { scan.promotedToForeground.get() },
                     playheadHint = playheadHint,
                     episodeContext = episodeContext,
                     chapterBoundariesMs = chapterBoundariesMs,
@@ -625,6 +653,7 @@ class AdSkipAnalysis @Inject constructor(
         cacheKey: String,
         config: LlmConfig,
         background: Boolean,
+        isPromoted: () -> Boolean,
         playheadHint: PlayheadHint,
         episodeContext: EpisodeAdContext?,
         chapterBoundariesMs: List<Long>,
@@ -639,6 +668,7 @@ class AdSkipAnalysis @Inject constructor(
         val rulesAreProvisional = SponsorSieveClassifier.enabled || config.isConfigured
 
         fun reportProgress(value: Int) {
+            if (progress.value == value) return
             progress.value = value
             onProgress(value)
         }
@@ -654,7 +684,7 @@ class AdSkipAnalysis @Inject constructor(
         }
 
         val shouldYieldScan: () -> Boolean = {
-            background && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure())
+            background && !isPromoted() && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure())
         }
         var sponsorSkipperFallback = false
         if (SponsorSkipperAudio.enabled) {
@@ -669,7 +699,9 @@ class AdSkipAnalysis @Inject constructor(
             if (detected != null) {
                 currentCoroutineContext().ensureActive()
                 AdSkipCache.write(cacheFileFor(cacheKey), detected)
-                AdSkipCache.prune(cacheDirectory(), MAX_CACHE_ENTRIES)
+                if (cacheWriteCount.incrementAndGet() % PRUNE_EVERY_N_WRITES == 0) {
+                    AdSkipCache.prune(cacheDirectory(), MAX_CACHE_ENTRIES)
+                }
                 reportProgress(100)
                 return detected
             }
@@ -724,7 +756,7 @@ class AdSkipAnalysis @Inject constructor(
                     checkpointModelVersion = activeModelVersionId(),
                     onTranscriptReady = persistTranscript,
                     onProgress = { reportProgress(it) },
-                    shouldYield = { background && (foregroundActive.value > 0 || isUnderPowerOrThermalPressure()) },
+                    shouldYield = shouldYieldScan,
                     onPartialSegments = partialHandler,
                 )
             }
@@ -885,12 +917,19 @@ class AdSkipAnalysis @Inject constructor(
     }
 
     private fun isUnderPowerOrThermalPressure(): Boolean {
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-        if (powerManager.isPowerSaveMode) return true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) return true
+        val nowNs = System.nanoTime()
+        val lastNs = lastPressureCheckNs
+        if (lastNs != Long.MIN_VALUE && nowNs - lastNs < PRESSURE_CHECK_INTERVAL_NS) {
+            return cachedUnderPressure
         }
-        return false
+        val pm = powerManager ?: return false
+        val underPressure = pm.isPowerSaveMode || (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+            )
+        cachedUnderPressure = underPressure
+        lastPressureCheckNs = nowNs
+        return underPressure
     }
 
     private fun cleanupLegacyCachesOnce() {
@@ -910,6 +949,7 @@ class AdSkipAnalysis @Inject constructor(
         val partials: MutableSharedFlow<List<AdSkipInterval>>,
         val result: CompletableDeferred<List<AdSkipInterval>>,
         val playheadHint: PlayheadHint,
+        val promotedToForeground: AtomicBoolean = AtomicBoolean(false),
     )
 
     private data class DaiWindowResult(val intervals: List<AdSkipInterval>, val classifierKey: String)
@@ -924,6 +964,7 @@ class AdSkipAnalysis @Inject constructor(
         const val SHOW_NOTES_TIMEOUT_MS = 4_000L
         const val DAI_CONTEXT_MS = 15_000L
         const val DAI_BOUNDARY_TOLERANCE_MS = 3_000L
+        const val PRESSURE_CHECK_INTERVAL_NS = 1_500_000_000L
     }
 }
 
