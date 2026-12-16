@@ -7,16 +7,19 @@ Never develop feature work directly on `personal/daily-driver` alone:
 - **`main`**: Fast-forward mirror of `origin/main` (`Automattic/pocket-casts-android`). Never commit fork changes here.
 - **`feature/e-ink-theme`**: Standalone, zero-dependency, upstream-PR-ready E-Ink theme.
   - Must compile across `:app`, `:automotive`, `:wear`, and `:tv`.
-  - Must contain **zero** ad-skipping code, **zero** extra Gradle dependencies, and **zero** fork-only CI/build/signing files.
+  - Must contain **zero** ad-skipping code, **zero** MinusPod code, **zero** extra Gradle dependencies, and **zero** fork-only CI/build/signing files.
 - **`feature/local-ad-skipping`**: Standalone local Sherpa-ONNX + optional LLM ad-skipping engine and UI.
-  - Must contain **zero** E-Ink theme code and **zero** fork-only CI/build/signing files.
-- **`personal/daily-driver`**: Integration branch merging `main` + `feature/e-ink-theme` + `feature/local-ad-skipping`, plus minimal fork-only glue (`PlayerSeekBar.kt` E-Ink marker tint, `fork-build.gradle`, `proguard-rules-fork.pro`, `.github/workflows/fork-release.yml`, `.github/workflows/upstream-sync-check.yml`, `README.md`, `docs/fork-*.md`, and the fork section of `AGENTS.md`).
+  - Must contain **zero** E-Ink theme code, **zero** MinusPod code, and **zero** fork-only CI/build/signing files.
+- **`feature/minuspod`**: Standalone, decoupled MinusPod ad-free audio proxy (streaming & downloads, transcripts, chapters & offline caching).
+  - Lives in its own `repositories.minuspod` package with `"minuspod_prefs"` settings, `MinusPodPlaybackController`, `MinusPodSettingsSection`, and `strings_minuspod.xml`.
+  - Must contain **zero** E-Ink theme code, **zero** local ad-skipping code, and **zero** fork-only CI/build/signing files.
+- **`personal/daily-driver`**: Integration branch merging `main` + `feature/e-ink-theme` + `feature/local-ad-skipping` + `feature/minuspod`, plus minimal fork-only glue (`PlayerSeekBar.kt` E-Ink marker tint, MinusPod ↔ ad-skipping coordination, `MinusPodLegacyPrefsMigration.kt`, `strings_fork_integration.xml`, `fork-build.gradle`, `proguard-rules-fork.pro`, `.github/workflows/fork-release.yml`, `.github/workflows/upstream-sync-check.yml`, `README.md`, `docs/fork-*.md`, and the fork section of `AGENTS.md`).
 
-**Workflow rule:** Always commit feature fixes to their owning feature branch (`feature/e-ink-theme` or `feature/local-ad-skipping`) first, then merge into `personal/daily-driver`.
+**Workflow rule:** Always commit feature fixes to their owning feature branch (`feature/e-ink-theme`, `feature/local-ad-skipping`, or `feature/minuspod`) first, then merge into `personal/daily-driver`.
 
 ## 2. Zero-Line Rule for High-Churn Upstream Resources
 Never edit these upstream files for fork additions—always use dedicated fork-owned files (AGP merges them automatically):
-- `strings.xml` → put fork strings in `strings_eink.xml` or `strings_ad_skipping.xml` (**0 lines** in `strings.xml`).
+- `strings.xml` → put fork strings in `strings_eink.xml`, `strings_ad_skipping.xml`, `strings_minuspod.xml`, or `strings_fork_integration.xml` (**0 lines** in `strings.xml`).
 - `themes.xml` → put E-Ink XML styles in `themes_eink.xml` (**0 lines** in `themes.xml`).
 - `Colors.kt` → put E-Ink Compose colors in `ColorsEInk.kt` (**0 lines** in `Colors.kt`).
 

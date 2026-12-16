@@ -2,9 +2,9 @@
 
 The `Fork Build & Release` workflow checks for a new stable Pocket Casts release every Monday at 09:00 UTC. That is 11:00 in Israel during winter and 12:00 during summer. It also supports manual runs from GitHub Actions. Development snapshots from upstream `main` are excluded from scheduled updates.
 
-The workflow merges the stable tag separately into `feature/e-ink-theme` and `feature/local-ad-skipping`, then combines those branches into `personal/daily-driver`. Merge commits preserve existing work without rewriting published branch history. `main` remains an independent upstream mirror. A generated `ThemeColor.kt` conflict can be repaired with the existing theme generator; other conflicts stop the run for review. Upstream changes to GitHub workflow files also require a manual merge because the standard workflow token cannot modify workflows.
+The workflow merges the stable tag separately into `feature/e-ink-theme`, `feature/local-ad-skipping`, and `feature/minuspod`, then combines those branches into `personal/daily-driver`. Merge commits preserve existing work without rewriting published branch history. `main` remains an independent upstream mirror. A generated `ThemeColor.kt` conflict can be repaired with the existing theme generator; other conflicts stop the run for review. Upstream changes to GitHub workflow files also require a manual merge because the standard workflow token cannot modify workflows.
 
-Formatting, ad-skipping and player tests, all four platform Kotlin compilations, app lint, and the minified APK build must succeed before the workflow pushes the three branches together. The push is atomic and never forced. Concurrent edits that conflict with the prepared branch updates stop publication. A push made with GitHub's workflow token does not trigger a second push build.
+Formatting, ad-skipping, MinusPod, player, and transcript tests, all four platform Kotlin compilations, app lint, and the minified APK build must succeed before the workflow pushes the four branches together. The push is atomic and never forced. Concurrent edits that conflict with the prepared branch updates stop publication. A push made with GitHub's workflow token does not trigger a second push build.
 
 Hosted CI runs each platform compilation and lint in separate steps. The default profile limits Gradle to a 4 GiB heap, Kotlin to 2 GiB, and two workers, with project parallelism disabled. Lint uses one worker; APK packaging uses one worker and a 6 GiB Gradle heap. Each Gradle invocation uses a fresh single-use daemon. These settings apply only through `scripts/fork/gradle_ci.sh`; local developer settings remain separate.
 
@@ -34,6 +34,6 @@ Obtainium can check for and download updates; Android may still ask for installa
 
 Run `Fork Build & Release` on `personal/daily-driver` with `sync_upstream` and `publish_release` enabled for an immediate stable update. To rebuild a stable version already published, provide a new unique `release_tag`. To release just the current fork tweaks, disable `sync_upstream` and provide a unique tag.
 
-Push-triggered runs validate and build without publishing. `Upstream Sync Check` remains a manually triggered diagnostic against upstream `main`; it does not update branches.
+Push-triggered runs validate and build without publishing. `Upstream Sync Check` is a dry-run diagnostic against upstream `main`, run manually or weekly (Monday 08:00 UTC); it does not update branches.
 
 For a conflict, resolve the upstream merge on the affected feature branch, verify it, and push it before rerunning. For failed tests or lint, fix the issue on its owning branch. For a token error, repair the Actions secret and rerun. Failed runs leave the previously published APK available in Obtainium.

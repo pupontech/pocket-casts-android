@@ -1,6 +1,6 @@
-# Pocket Casts Android — E-Ink & Local/AI Ad-Skipping Fork
+# Pocket Casts Android — E-Ink, Ad-Skipping & MinusPod Fork
 
-A personal fork of [Automattic/pocket-casts-android](https://github.com/Automattic/pocket-casts-android) (currently based on v8.26) combining a dedicated **high-contrast E-Ink theme** with a **local on-device + optional LLM ad-skipping engine**, architected into clean, independent branches for low-conflict upstream syncing.
+A personal fork of [Automattic/pocket-casts-android](https://github.com/Automattic/pocket-casts-android) (currently based on v8.26) combining a dedicated **high-contrast E-Ink theme**, a **local on-device + optional LLM ad-skipping engine**, and an optional **MinusPod ad-free audio proxy**, architected into clean, independent branches for low-conflict upstream syncing.
 
 > **Production Account Sync**: Releases and `:app:assembleDebugProd` builds target production Pocket Casts servers (`*.pocketcasts.com`), so you can sign in and sync normally with your existing Pocket Casts account.
 
@@ -26,6 +26,13 @@ A 4-layer ad-detection and skipping pipeline for downloaded and streamed episode
 - **Two-Tier Caching & Thermal-Aware Background Pre-Scanning**: WorkManager (`AdSkipScanWorker`) pre-scans downloads under battery/thermal checks, persisting both skip maps and a small gzipped ASR transcript LRU (`ad-skip-v6`) so switching LLM settings re-classifies in ~1 s without re-transcribing audio.
 - **Per-Podcast Controls & E-Ink Seekbar Markers**: Override ad-skipping per podcast (`Global default`, `Auto-skip`, `Suggest only`, `Off`), suppress auto-skip cleanly when seeking manually into an ad, and view detected intervals directly under the seekbar with minimal E-Ink redraws.
 
+### 3. MinusPod Ad-Free Audio (`feature/minuspod`)
+An optional, transparent proxy that serves MinusPod-processed (ad-free) audio for matching streams and downloads, fully decoupled from local ad-skipping:
+- **Streaming & downloads**: Resolves cut audio for streamed and downloaded episodes, marking MinusPod downloads with a `.minuspod` suffix.
+- **Transcripts, chapters & offline caching**: MinusPod transcripts and chapters are used for playback and cached offline without mutating the publisher's Room data.
+- **Independent settings**: Configuration and per-episode chapter skips live in `"minuspod_prefs"` (separate from ad-skipping prefs), with a dedicated `MinusPodSettingsSection` in **Settings → Playback**.
+- **Local ad-skipping coordination**: When MinusPod is serving cut audio, local ad-skip scanning is suppressed and the player banner reports "MinusPod active", avoiding wasted ASR/classifier work on already-cut audio.
+
 ---
 
 ## Branch Architecture
@@ -34,7 +41,8 @@ A 4-layer ad-detection and skipping pipeline for downloaded and streamed episode
 origin/main (upstream Automattic/pocket-casts-android)
 ├── feature/e-ink-theme         # Standalone, zero-dependency, upstreamable E-Ink theme
 ├── feature/local-ad-skipping   # Local Vosk + LLM ad-skipping engine & UI (thin upstream hooks)
-└── personal/daily-driver       # Default branch: main + both feature branches + glue & docs
+├── feature/minuspod            # Standalone decoupled MinusPod ad-free audio proxy
+└── personal/daily-driver       # Default branch: main + all three feature branches + glue & docs
 ```
 
 ### Upstream Conflict-Isolation Strategy
@@ -42,7 +50,7 @@ To keep rebasing onto new Pocket Casts releases fast and predictable, fork code 
 
 | Upstream File | Fork Diff | Extracted Owned File(s) |
 |---|---|---|
-| `strings.xml` | **0 lines** | `strings_eink.xml`, `strings_ad_skipping.xml` |
+| `strings.xml` | **0 lines** | `strings_eink.xml`, `strings_ad_skipping.xml`, `strings_minuspod.xml`, `strings_fork_integration.xml` |
 | `themes.xml` | **0 lines** | `themes_eink.xml` |
 | `Colors.kt` | **0 lines** | `ColorsEInk.kt` |
 | `PlaybackManager.kt` | ~52 lines | `AdSkipPlaybackController.kt` |
@@ -70,8 +78,11 @@ git checkout feature/e-ink-theme && git rebase main
 # 3. Rebase ad-skipping
 git checkout feature/local-ad-skipping && git rebase main
 
+# 3a. Rebase MinusPod
+git checkout feature/minuspod && git rebase main
+
 # 4. Update personal/daily-driver
-git checkout personal/daily-driver && git merge main feature/e-ink-theme feature/local-ad-skipping
+git checkout personal/daily-driver && git merge main feature/e-ink-theme feature/local-ad-skipping feature/minuspod
 ```
 
 ---
@@ -92,8 +103,8 @@ This repository is **source-only** (no public APKs are distributed here to respe
 # Install directly onto a connected Android device
 ./gradlew :app:installDebugProd
 
-# Run all ad-skipping unit tests
-./gradlew :modules:services:repositories:testDebugUnitTest --tests "*adskipping*"
+# Run all ad-skipping and MinusPod unit tests
+./gradlew :modules:services:repositories:testDebugUnitTest --tests "*adskipping*" --tests "*minuspod*" --tests "*MinusPod*"
 
 # Check Kotlin formatting
 ./gradlew spotlessKotlinCheck

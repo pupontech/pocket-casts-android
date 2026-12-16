@@ -143,8 +143,10 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         run: |
           bash scripts/fork/gradle_ci.sh spotlessCheck \
-            :modules:services:repositories:testDebugUnitTest --tests '*adskipping*' \
-            :modules:features:player:testDebugUnitTest --stacktrace
+            :modules:services:repositories:testDebugUnitTest \
+            --tests '*adskipping*' --tests '*minuspod*' --tests '*MinusPod*' --tests '*EpisodeDownloaderTest*' --stacktrace
+          bash scripts/fork/gradle_ci.sh :modules:features:player:testDebugUnitTest \
+            :modules:features:transcripts:testDebugUnitTest --stacktrace
 
       - name: Compile phone app
         if: steps.release.outputs.skip != 'true'
@@ -215,7 +217,7 @@ jobs:
           set -euo pipefail
           [ "$(gh api "repos/$RELEASE_REPO" --jq .private)" = "true" ] || { echo "Destination is no longer private"; exit 1; }
           {
-            echo "Personal Pocket Casts ${VERSION} with E-Ink and local ad skipping."
+            echo "Personal Pocket Casts ${VERSION} with E-Ink, local ad skipping, and MinusPod."
             echo
             echo "Source commit: ${SOURCE_SHA}"
             if [ -f .github/fork-upstream.json ]; then
@@ -226,7 +228,7 @@ jobs:
             echo "Package: au.com.shiftyjelly.pocketcasts.debug. Signing key preserved from the fork configuration."
           } > "$RUNNER_TEMP/release-notes.md"
           gh release create "$TAG" "$RUNNER_TEMP/release/"* --repo "$RELEASE_REPO" --target main \
-            --title "Pocket Casts ${VERSION} (E-Ink & Ad Skipping)" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+            --title "Pocket Casts ${VERSION} (E-Ink, Ad Skipping & MinusPod)" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
           echo "Private APK release: https://github.com/$RELEASE_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove decoded signing key

@@ -61,12 +61,12 @@ class SyncTests(unittest.TestCase):
         self.identity()
         Path("base").write_text("base\n")
         self.commit("base")
-        for branch, filename in zip(sync_stable.BRANCHES[:2], ("eink", "adskip")):
+        for branch, filename in zip(sync_stable.BRANCHES[:3], ("eink", "adskip", "minuspod")):
             self.git("checkout", "-B", branch, "main")
             Path(filename).write_text(filename)
             self.commit(filename)
-        self.git("checkout", "-B", sync_stable.BRANCHES[2], "main")
-        for branch in sync_stable.BRANCHES[:2]:
+        self.git("checkout", "-B", sync_stable.BRANCHES[3], "main")
+        for branch in sync_stable.BRANCHES[:3]:
             self.git("merge", "--no-edit", branch)
         Path(".github").mkdir()
         Path(".github/placeholder").write_text("fork integration")
@@ -113,13 +113,18 @@ class SyncTests(unittest.TestCase):
         original = self.remote_heads()
         self.prepare()
         self.assertEqual(self.remote_heads(), original)
-        self.assertTrue(all(Path(name).exists() for name in ("eink", "adskip", "upstream")))
+        self.assertTrue(all(Path(name).exists() for name in ("eink", "adskip", "minuspod", "upstream")))
         state = json.loads(self.state.read_text())
         eink = state["prepared"][sync_stable.BRANCHES[0]]
         self.assertNotIn("adskip", self.git("ls-tree", "--name-only", eink))
+        minuspod = state["prepared"][sync_stable.BRANCHES[2]]
+        self.assertNotIn("eink", self.git("ls-tree", "--name-only", minuspod))
+        self.assertNotIn("adskip", self.git("ls-tree", "--name-only", minuspod))
         sync_stable.push("origin", self.state)
         self.assertNotEqual(self.remote_heads(), original)
         pushed = self.remote_heads()
+        for branch in sync_stable.BRANCHES:
+            self.assertIn(f"refs/heads/{branch}", pushed)
         self.prepare()
         sync_stable.push("origin", self.state)
         self.assertEqual(self.remote_heads(), pushed)

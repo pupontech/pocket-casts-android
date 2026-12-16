@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-BRANCHES = ("feature/e-ink-theme", "feature/local-ad-skipping", "personal/daily-driver")
+BRANCHES = ("feature/e-ink-theme", "feature/local-ad-skipping", "feature/minuspod", "personal/daily-driver")
 THEME = "modules/services/ui/src/main/java/au/com/shiftyjelly/pocketcasts/ui/theme/ThemeColor.kt"
 MARKER = Path(".github/fork-upstream.json")
 
@@ -50,7 +50,7 @@ def prepare(remote, release, state_path):
         git("checkout", "-B", f"automation/stable-{index}", originals[branch])
         merge(stable, tag)
         if branch == "personal/daily-driver":
-            for feature in BRANCHES[:2]:
+            for feature in BRANCHES[:3]:
                 merge(prepared[feature], tag)
             MARKER.write_text(json.dumps({"tag": tag, "sha": stable}, indent=2) + "\n", encoding="utf-8")
             git("add", "--", str(MARKER))
