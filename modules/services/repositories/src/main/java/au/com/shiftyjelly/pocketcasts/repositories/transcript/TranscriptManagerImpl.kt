@@ -11,6 +11,7 @@ import au.com.shiftyjelly.pocketcasts.models.to.Transcript
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptType
 import au.com.shiftyjelly.pocketcasts.repositories.BuildConfig
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodTranscriptProvider
+import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.observeAvailableWithFallback
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.ChapterManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.EpisodeManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
@@ -36,19 +37,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,17 +74,9 @@ class TranscriptManagerImpl @Inject constructor(
     private val metaAdapter = moshi.adapter(EpisodeMetaResponse::class.java)
     private val generatedChaptersLoads = ConcurrentHashMap<String, Deferred<GeneratedChaptersResult>>()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean): Flow<Boolean> {
-        val original = transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }.distinctUntilChanged()
-        if (!preferMinusPod) return original
-        return original.flatMapLatest { available ->
-            if (available) {
-                flowOf(true)
-            } else {
-                minusPodTranscripts.observeAvailable(episodeUuid).onStart { emit(false) }
-            }
-        }
+        val original = transcriptDao.observeTranscripts(episodeUuid).map { it.isNotEmpty() }
+        return if (preferMinusPod) minusPodTranscripts.observeAvailableWithFallback(episodeUuid, original) else original
     }
 
     override fun observeIsGeneratedTranscriptAvailable(episodeUuid: String): Flow<Boolean> {

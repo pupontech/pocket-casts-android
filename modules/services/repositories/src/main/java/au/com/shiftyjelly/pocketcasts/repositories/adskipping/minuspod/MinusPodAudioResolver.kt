@@ -99,12 +99,14 @@ class MinusPodAudioResolver internal constructor(
     }
 
     private data class CachedOpml(
+        val generation: Long,
         val cacheKey: String,
         val fetchedAtMs: Long,
         val feeds: List<MinusPodFeed>,
     )
 
     private data class CachedRss(
+        val generation: Long,
         val fetchedAtMs: Long,
         val items: List<MinusPodItem>,
     )
@@ -227,7 +229,7 @@ class MinusPodAudioResolver internal constructor(
             val now = clockMs()
             val gen = cacheGeneration.get()
             val cached = opmlCache
-            if (cached != null && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
+            if (cached != null && cached.generation == gen && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
                 return cached.feeds
             }
             val flightKey = "$gen|$key"
@@ -246,14 +248,14 @@ class MinusPodAudioResolver internal constructor(
             }
             return try {
                 val rechecked = opmlCache
-                if (rechecked != null && rechecked.cacheKey == key && clockMs() - rechecked.fetchedAtMs < OPML_TTL_MS) {
+                if (rechecked != null && rechecked.generation == gen && rechecked.cacheKey == key && clockMs() - rechecked.fetchedAtMs < OPML_TTL_MS) {
                     deferred.complete(rechecked.feeds)
                     return rechecked.feeds
                 }
                 val xml = fetchText(buildOpmlUrl(config))
                 val feeds = xml?.let(::parseOpml)
                 if (feeds != null && cacheGeneration.get() == gen) {
-                    opmlCache = CachedOpml(cacheKey = key, fetchedAtMs = clockMs(), feeds = feeds)
+                    opmlCache = CachedOpml(generation = gen, cacheKey = key, fetchedAtMs = clockMs(), feeds = feeds)
                 }
                 deferred.complete(feeds)
                 feeds
@@ -274,7 +276,7 @@ class MinusPodAudioResolver internal constructor(
             val now = clockMs()
             val gen = cacheGeneration.get()
             val cached = rssCache[feedUrl]
-            if (cached != null && now - cached.fetchedAtMs < RSS_TTL_MS) {
+            if (cached != null && cached.generation == gen && now - cached.fetchedAtMs < RSS_TTL_MS) {
                 return cached.items
             }
             val flightKey = "$gen|$feedUrl"
@@ -293,14 +295,14 @@ class MinusPodAudioResolver internal constructor(
             }
             return try {
                 val rechecked = rssCache[feedUrl]
-                if (rechecked != null && clockMs() - rechecked.fetchedAtMs < RSS_TTL_MS) {
+                if (rechecked != null && rechecked.generation == gen && clockMs() - rechecked.fetchedAtMs < RSS_TTL_MS) {
                     deferred.complete(rechecked.items)
                     return rechecked.items
                 }
                 val xml = fetchText(feedUrl)
                 val items = xml?.let(::parseRss)
                 if (items != null && cacheGeneration.get() == gen) {
-                    rssCache[feedUrl] = CachedRss(fetchedAtMs = clockMs(), items = items)
+                    rssCache[feedUrl] = CachedRss(generation = gen, fetchedAtMs = clockMs(), items = items)
                 }
                 deferred.complete(items)
                 items
