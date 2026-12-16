@@ -20,7 +20,6 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -521,8 +520,9 @@ class AdSkipAnalysis @Inject constructor(
         }
 
         // Promote any already-running background scan for this exact cache key BEFORE incrementing
-        // foregroundActive so it finishes cleanly instead of cancelling and discarding work.
-        registry[cacheKey]?.promotedToForeground?.set(true)
+        // foregroundActive so it finishes cleanly instead of cancelling, and release in finally if
+        // this foreground caller cancels (e.g. user switches episodes).
+        val prePromoted = registry[cacheKey]?.also { it.foregroundWaiters.incrementAndGet() }
         foregroundActive.update { it + 1 }
         try {
             scanInternal(
@@ -540,6 +540,7 @@ class AdSkipAnalysis @Inject constructor(
             )
         } finally {
             foregroundActive.update { it - 1 }
+            prePromoted?.foregroundWaiters?.decrementAndGet()
         }
     }
 
@@ -602,7 +603,7 @@ class AdSkipAnalysis @Inject constructor(
             val previous = registry.putIfAbsent(cacheKey, scan)
             if (previous != null) {
                 if (!background) {
-                    previous.promotedToForeground.set(true)
+                    previous.foregroundWaiters.incrementAndGet()
                     previous.playheadHint.promote(startHintMs)
                 }
                 try {
@@ -612,6 +613,10 @@ class AdSkipAnalysis @Inject constructor(
                     // The previous owner was cancelled (e.g. episode switched); take over cleanly.
                     registry.remove(cacheKey, previous)
                     continue
+                } finally {
+                    if (!background) {
+                        previous.foregroundWaiters.decrementAndGet()
+                    }
                 }
             }
 
@@ -623,7 +628,7 @@ class AdSkipAnalysis @Inject constructor(
                     cacheKey = cacheKey,
                     config = config,
                     background = background,
-                    isPromoted = { scan.promotedToForeground.get() },
+                    isPromoted = { scan.foregroundWaiters.get() > 0 },
                     playheadHint = playheadHint,
                     episodeContext = episodeContext,
                     chapterBoundariesMs = chapterBoundariesMs,
@@ -949,7 +954,7 @@ class AdSkipAnalysis @Inject constructor(
         val partials: MutableSharedFlow<List<AdSkipInterval>>,
         val result: CompletableDeferred<List<AdSkipInterval>>,
         val playheadHint: PlayheadHint,
-        val promotedToForeground: AtomicBoolean = AtomicBoolean(false),
+        val foregroundWaiters: AtomicInteger = AtomicInteger(0),
     )
 
     private data class DaiWindowResult(val intervals: List<AdSkipInterval>, val classifierKey: String)

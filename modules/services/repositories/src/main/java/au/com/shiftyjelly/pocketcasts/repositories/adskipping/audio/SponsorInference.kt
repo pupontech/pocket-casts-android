@@ -102,6 +102,26 @@ internal class SponsorInference(
         shouldYield: () -> Boolean = { false },
     ): Pair<Long, List<AdSkipInterval>> {
         var estimatedDurationSec = 0.0
+        return inferPcmStream(
+            estimatedDurationSec = { estimatedDurationSec },
+            onProgress = onProgress,
+            shouldYield = shouldYield,
+        ) { onSamples ->
+            SponsorAudioDecoder.decodeStream(
+                file = file,
+                shouldYield = shouldYield,
+                onDurationEstimated = { estimatedDurationSec = it },
+                onSamples = onSamples,
+            )
+        }
+    }
+
+    internal suspend fun inferPcmStream(
+        estimatedDurationSec: () -> Double,
+        onProgress: (Int) -> Unit,
+        shouldYield: () -> Boolean = { false },
+        stream: suspend (onSamples: suspend (FloatArray, Int) -> Unit) -> Long,
+    ): Pair<Long, List<AdSkipInterval>> {
         var accumulator: FeatureAccumulator? = null
         val scratch = SponsorAudioFeatures.Scratch()
         // Initial rolling buffer holds 40 s of 16 kHz mono float32 (~2.56 MiB).
@@ -114,19 +134,16 @@ internal class SponsorInference(
         fun getAccumulator(): FeatureAccumulator {
             val existing = accumulator
             if (existing != null) return existing
-            val initialSteps = if (estimatedDurationSec > 0.0) {
-                minOf(MAX_STEPS, stepsForDuration(estimatedDurationSec) + 16)
+            val est = estimatedDurationSec()
+            val initialSteps = if (est > 0.0) {
+                minOf(INITIAL_MAX_STEPS, stepsForDuration(est) + 16)
             } else {
                 1024
             }
             return FeatureAccumulator(initialSteps).also { accumulator = it }
         }
 
-        val totalSamples = SponsorAudioDecoder.decodeStream(
-            file = file,
-            shouldYield = shouldYield,
-            onDurationEstimated = { estimatedDurationSec = it },
-        ) { chunk, count ->
+        val totalSamples = stream { chunk, count ->
             if (bufferedCount + count > rolling.size) {
                 val needed = bufferedCount + count
                 val grown = FloatArray(maxOf(needed, rolling.size + 4 * SAMPLE_RATE))
@@ -167,8 +184,9 @@ internal class SponsorInference(
                     bufferedCount = remaining
                     bufferStartSample = nextSampleStart
                 }
-                if (estimatedDurationSec > 0.0) {
-                    val percent = (end / estimatedDurationSec * 85).toInt().coerceIn(0, 84)
+                val est = estimatedDurationSec()
+                if (est > 0.0) {
+                    val percent = (end / est * 85).toInt().coerceIn(0, 84)
                     if (percent > lastPercent) {
                         lastPercent = percent
                         onProgress(percent)
@@ -334,7 +352,8 @@ internal class SponsorInference(
         fun ensureCapacity(requiredSteps: Int) {
             if (requiredSteps <= capacity) return
             require(requiredSteps <= MAX_STEPS) { "Episode is too long for the experimental audio detector" }
-            val next = minOf(MAX_STEPS, maxOf(requiredSteps, capacity * 2))
+            val increment = maxOf(1024, minOf(capacity / 4, 4096))
+            val next = minOf(MAX_STEPS, maxOf(requiredSteps, capacity + increment))
             features = features.copyOf(next * 512)
             acoustic = acoustic.copyOf(next * 8)
             counts = counts.copyOf(next)
@@ -476,6 +495,7 @@ internal class SponsorInference(
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val MAX_STEPS = 100_000
+        private const val INITIAL_MAX_STEPS = 16_384
 
         internal fun stepsForDuration(durationSeconds: Double): Int {
             val steps = ceil(durationSeconds * 4).toInt()

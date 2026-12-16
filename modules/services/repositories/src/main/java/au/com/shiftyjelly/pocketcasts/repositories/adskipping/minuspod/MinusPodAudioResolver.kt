@@ -122,6 +122,8 @@ class MinusPodAudioResolver internal constructor(
         cacheGeneration.incrementAndGet()
         opmlCache = null
         rssCache.clear()
+        inFlightOpml.clear()
+        inFlightRss.clear()
     }
 
     /** Resolves a usable MinusPod enclosure for playback or download. */
@@ -223,23 +225,31 @@ class MinusPodAudioResolver internal constructor(
         val key = "${config.normalizedBaseUrl}|${config.feedKey}"
         while (true) {
             val now = clockMs()
+            val gen = cacheGeneration.get()
             val cached = opmlCache
             if (cached != null && cached.cacheKey == key && now - cached.fetchedAtMs < OPML_TTL_MS) {
                 return cached.feeds
             }
+            val flightKey = "$gen|$key"
             val deferred = CompletableDeferred<List<MinusPodFeed>?>()
-            val existing = inFlightOpml.putIfAbsent(key, deferred)
+            val existing = inFlightOpml.putIfAbsent(flightKey, deferred)
             if (existing != null) {
                 try {
                     return existing.await()
                 } catch (_: CancellationException) {
                     currentCoroutineContext().ensureActive()
-                    inFlightOpml.remove(key, existing)
+                    if (existing.isCancelled) {
+                        inFlightOpml.remove(flightKey, existing)
+                    }
                     continue
                 }
             }
             return try {
-                val gen = cacheGeneration.get()
+                val rechecked = opmlCache
+                if (rechecked != null && rechecked.cacheKey == key && clockMs() - rechecked.fetchedAtMs < OPML_TTL_MS) {
+                    deferred.complete(rechecked.feeds)
+                    return rechecked.feeds
+                }
                 val xml = fetchText(buildOpmlUrl(config))
                 val feeds = xml?.let(::parseOpml)
                 if (feeds != null && cacheGeneration.get() == gen) {
@@ -254,7 +264,7 @@ class MinusPodAudioResolver internal constructor(
                 deferred.completeExceptionally(error)
                 throw error
             } finally {
-                inFlightOpml.remove(key, deferred)
+                inFlightOpml.remove(flightKey, deferred)
             }
         }
     }
@@ -262,23 +272,31 @@ class MinusPodAudioResolver internal constructor(
     private suspend fun getItems(feedUrl: String): List<MinusPodItem>? {
         while (true) {
             val now = clockMs()
+            val gen = cacheGeneration.get()
             val cached = rssCache[feedUrl]
             if (cached != null && now - cached.fetchedAtMs < RSS_TTL_MS) {
                 return cached.items
             }
+            val flightKey = "$gen|$feedUrl"
             val deferred = CompletableDeferred<List<MinusPodItem>?>()
-            val existing = inFlightRss.putIfAbsent(feedUrl, deferred)
+            val existing = inFlightRss.putIfAbsent(flightKey, deferred)
             if (existing != null) {
                 try {
                     return existing.await()
                 } catch (_: CancellationException) {
                     currentCoroutineContext().ensureActive()
-                    inFlightRss.remove(feedUrl, existing)
+                    if (existing.isCancelled) {
+                        inFlightRss.remove(flightKey, existing)
+                    }
                     continue
                 }
             }
             return try {
-                val gen = cacheGeneration.get()
+                val rechecked = rssCache[feedUrl]
+                if (rechecked != null && clockMs() - rechecked.fetchedAtMs < RSS_TTL_MS) {
+                    deferred.complete(rechecked.items)
+                    return rechecked.items
+                }
                 val xml = fetchText(feedUrl)
                 val items = xml?.let(::parseRss)
                 if (items != null && cacheGeneration.get() == gen) {
@@ -293,7 +311,7 @@ class MinusPodAudioResolver internal constructor(
                 deferred.completeExceptionally(error)
                 throw error
             } finally {
-                inFlightRss.remove(feedUrl, deferred)
+                inFlightRss.remove(flightKey, deferred)
             }
         }
     }
