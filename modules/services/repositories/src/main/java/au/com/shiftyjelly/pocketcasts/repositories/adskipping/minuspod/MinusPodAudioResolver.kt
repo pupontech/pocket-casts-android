@@ -84,9 +84,18 @@ class MinusPodAudioResolver internal constructor(
         val enclosureUrl: String,
         val enclosureMimeType: String?,
         val transcripts: List<TranscriptLink> = emptyList(),
+        val chapters: List<ChaptersLink> = emptyList(),
+        val durationMs: Long? = null,
     )
 
     data class TranscriptLink(val url: String, val mimeType: String)
+
+    data class ChaptersLink(val url: String, val mimeType: String)
+
+    data class ResolvedChapters(
+        val links: List<ChaptersLink>,
+        val durationMs: Long?,
+    )
 
     data class ResolvedAudio(
         val url: String,
@@ -139,34 +148,53 @@ class MinusPodAudioResolver internal constructor(
 
     /** Reads advertised transcripts without probing audio or starting a processing job. */
     suspend fun resolveEpisodeTranscripts(episode: BaseEpisode): List<TranscriptLink> {
-        if (episode !is PodcastEpisode || !episode.isAudio) return emptyList()
-        val config = adSkipPreferences.getMinusPodConfig()
-        if (!config.isConfigured) return emptyList()
-        return withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-            withContext(ioDispatcher) {
-                try {
-                    val podcast = findPodcastByUuid(episode.podcastUuid) ?: return@withContext emptyList()
-                    val feeds = getFeeds(config) ?: return@withContext emptyList()
-                    val feed = matchFeed(podcast.title, feeds) ?: return@withContext emptyList()
-                    val feedUrl = config.normalizedBaseUrl.toHttpUrl().resolveOnSameOrigin(feed.feedUrl)
-                        ?: return@withContext emptyList()
-                    val items = getItems(feedUrl.toString()) ?: return@withContext emptyList()
-                    val item = matchEpisode(episode, items) ?: return@withContext emptyList()
-                    item.transcripts.mapNotNull { link ->
-                        feedUrl.resolveOnSameOrigin(link.url)?.let { link.copy(url = it.toString()) }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // URLs contain feed credentials; never log them or network exceptions.
-                    emptyList()
-                }
-            }
-        }.orEmpty()
+        val (feedUrl, item) = matchEpisodeItem(episode) ?: return emptyList()
+        return item.transcripts.mapNotNull { link ->
+            feedUrl.resolveOnSameOrigin(link.url)?.let { link.copy(url = it.toString()) }
+        }
+    }
+
+    /** Reads advertised same-origin Podcasting 2.0 chapter links without probing audio. */
+    suspend fun resolveEpisodeChapters(episode: BaseEpisode): ResolvedChapters? {
+        val (feedUrl, item) = matchEpisodeItem(episode) ?: return null
+        val links = item.chapters.mapNotNull { link ->
+            feedUrl.resolveOnSameOrigin(link.url)?.let { link.copy(url = it.toString()) }
+        }
+        if (links.isEmpty()) return null
+        return ResolvedChapters(links = links, durationMs = item.durationMs)
     }
 
     internal suspend fun fetchTranscript(link: TranscriptLink): String? = withContext(ioDispatcher) {
         withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { fetchText(link.url) }
+    }
+
+    internal suspend fun fetchChapters(link: ChaptersLink): String? = withContext(ioDispatcher) {
+        withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { fetchText(link.url) }
+    }
+
+    private suspend fun matchEpisodeItem(episode: BaseEpisode): Pair<HttpUrl, MinusPodItem>? {
+        if (episode !is PodcastEpisode || !episode.isAudio) return null
+        val config = adSkipPreferences.getMinusPodConfig()
+        if (!config.isConfigured) return null
+        return withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            withContext(ioDispatcher) {
+                try {
+                    val podcast = findPodcastByUuid(episode.podcastUuid) ?: return@withContext null
+                    val feeds = getFeeds(config) ?: return@withContext null
+                    val feed = matchFeed(podcast.title, feeds) ?: return@withContext null
+                    val feedUrl = config.normalizedBaseUrl.toHttpUrl().resolveOnSameOrigin(feed.feedUrl)
+                        ?: return@withContext null
+                    val items = getItems(feedUrl.toString()) ?: return@withContext null
+                    val item = matchEpisode(episode, items) ?: return@withContext null
+                    feedUrl to item
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // URLs contain feed credentials; never log them or network exceptions.
+                    null
+                }
+            }
+        }
     }
 
     suspend fun resolveAudio(
@@ -365,6 +393,10 @@ class MinusPodAudioResolver internal constructor(
     }
 
     companion object {
+        private const val PODCAST_INDEX_NAMESPACE = "https://podcastindex.org/namespace/1.0"
+        private const val ITUNES_NAMESPACE_HTTP = "http://www.itunes.com/dtds/podcast-1.0.dtd"
+        private const val ITUNES_NAMESPACE_HTTPS = "https://www.itunes.com/dtds/podcast-1.0.dtd"
+        private const val DEFAULT_CHAPTERS_MIME_TYPE = "application/json+chapters"
         private const val RESOLVE_TIMEOUT_MS = 8_000L
         private const val OPML_TTL_MS = 10 * 60 * 1_000L
         private const val RSS_TTL_MS = 3 * 60 * 1_000L
@@ -526,6 +558,35 @@ class MinusPodAudioResolver internal constructor(
                 val enclosureMimeType = normalizeMimeType(enclosure.getAttribute("type"))
                 val guid = firstChildText(item, "guid")?.trim()?.takeIf { it.isNotEmpty() }
                 val pubDate = firstChildText(item, "pubDate")?.trim()?.let(::parseRssDateMs)
+                val transcripts = mutableListOf<TranscriptLink>()
+                val chapters = mutableListOf<ChaptersLink>()
+                var durationMs: Long? = null
+                val children = item.childNodes
+                for (index in 0 until children.length) {
+                    val child = children.item(index) as? Element ?: continue
+                    val namespace = child.namespaceURI?.trimEnd('/')
+                    when {
+                        namespace == PODCAST_INDEX_NAMESPACE && child.localName == "transcript" -> {
+                            val url = child.getAttribute("url").trim()
+                            val type = child.getAttribute("type").substringBefore(';').trim().lowercase(Locale.ROOT)
+                            if (url.isNotEmpty() && type.isNotEmpty()) transcripts += TranscriptLink(url, type)
+                        }
+
+                        namespace == PODCAST_INDEX_NAMESPACE && child.localName == "chapters" -> {
+                            val url = child.getAttribute("url").trim()
+                            val type = child.getAttribute("type")
+                                .substringBefore(';')
+                                .trim()
+                                .lowercase(Locale.ROOT)
+                                .ifEmpty { DEFAULT_CHAPTERS_MIME_TYPE }
+                            if (url.isNotEmpty()) chapters += ChaptersLink(url, type)
+                        }
+
+                        durationMs == null && isItunesDuration(child, namespace) -> {
+                            durationMs = parseItunesDurationMs(child.textContent.orEmpty())
+                        }
+                    }
+                }
                 result += MinusPodItem(
                     title = title,
                     normalizedTitle = normalizeTitle(title),
@@ -533,20 +594,9 @@ class MinusPodAudioResolver internal constructor(
                     publishedMs = pubDate,
                     enclosureUrl = enclosureUrl,
                     enclosureMimeType = enclosureMimeType,
-                    transcripts = buildList {
-                        val children = item.childNodes
-                        for (index in 0 until children.length) {
-                            val child = children.item(index) as? Element ?: continue
-                            if (child.localName != "transcript" ||
-                                child.namespaceURI?.trimEnd('/') != "https://podcastindex.org/namespace/1.0"
-                            ) {
-                                continue
-                            }
-                            val url = child.getAttribute("url").trim()
-                            val type = child.getAttribute("type").substringBefore(';').trim().lowercase(Locale.ROOT)
-                            if (url.isNotEmpty() && type.isNotEmpty()) add(TranscriptLink(url, type))
-                        }
-                    },
+                    transcripts = transcripts,
+                    chapters = chapters,
+                    durationMs = durationMs,
                 )
             }
             return result
@@ -594,6 +644,43 @@ class MinusPodAudioResolver internal constructor(
 
         private fun firstChildText(parent: Element, tagName: String): String? {
             return firstChildElement(parent, tagName)?.textContent
+        }
+
+        private fun isItunesDuration(element: Element, namespace: String?): Boolean {
+            if (element.localName.equals("duration", ignoreCase = true) &&
+                (namespace == ITUNES_NAMESPACE_HTTP || namespace == ITUNES_NAMESPACE_HTTPS)
+            ) {
+                return true
+            }
+            return element.tagName.equals("itunes:duration", ignoreCase = true)
+        }
+
+        internal fun parseItunesDurationMs(raw: String): Long? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val parts = trimmed.split(':')
+            val seconds = when (parts.size) {
+                1 -> parts[0].toDoubleOrNull()
+
+                2 -> {
+                    val m = parts[0].toLongOrNull() ?: return null
+                    val s = parts[1].toDoubleOrNull() ?: return null
+                    if (m < 0 || s < 0.0) return null
+                    m * 60.0 + s
+                }
+
+                3 -> {
+                    val h = parts[0].toLongOrNull() ?: return null
+                    val m = parts[1].toLongOrNull() ?: return null
+                    val s = parts[2].toDoubleOrNull() ?: return null
+                    if (h < 0 || m < 0 || s < 0.0) return null
+                    h * 3600.0 + m * 60.0 + s
+                }
+
+                else -> null
+            } ?: return null
+            if (!seconds.isFinite() || seconds <= 0.0) return null
+            return (seconds * 1000.0).toLong().takeIf { it > 0L }
         }
 
         private fun parseRssDateMs(raw: String): Long? {

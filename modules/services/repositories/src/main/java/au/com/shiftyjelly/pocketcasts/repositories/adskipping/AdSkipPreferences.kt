@@ -266,6 +266,18 @@ class AdSkipPreferences(
         bumpChanges()
     }
 
+    internal fun skippedMinusPodChapters(uuid: String): Set<Int> {
+        val stored = preferences.getStringSet("minuspod_skipped_$uuid", null)
+        return stored.orEmpty().mapNotNullTo(mutableSetOf()) { it.toIntOrNull() }
+    }
+
+    internal fun setSkippedMinusPodChapters(uuid: String, skipped: Set<Int>) {
+        val key = "minuspod_skipped_$uuid"
+        preferences.edit {
+            if (skipped.isEmpty()) remove(key) else putStringSet(key, skipped.mapTo(mutableSetOf()) { it.toString() })
+        }
+    }
+
     private fun bumpChanges() {
         _changes.update { it + 1L }
     }

@@ -52,6 +52,7 @@ class MinusPodEpisodeDownloadTest {
         assertFalse(isMinusPodDownload(publisherEpisode.uuid, fixture.publisherFile.absolutePath))
         assertFalse(fixture.tempFile.asMinusPodFile().exists())
         assertEquals("https://publisher.example.com/episode.mp3", publisherEpisode.downloadUrl)
+        runBlocking<Unit> { verify(fixture.chapters).prefetchForDownload(publisherEpisode, result.file) }
     }
 
     @Test
@@ -100,19 +101,21 @@ class MinusPodEpisodeDownloadTest {
         val tempFile = File(tempDir.root, "staging.mp4")
         whenever(fileStorage.getOrCreatePodcastEpisodeFile(any())).thenReturn(publisherFile)
         whenever(fileStorage.getOrCreatePodcastEpisodeTempFile(any())).thenReturn(tempFile)
-        val coordinator = MinusPodEpisodeDownload(context, resolver, fileStorage)
+        val chapters = mock<MinusPodChapterProvider>()
+        val coordinator = MinusPodEpisodeDownload(context, resolver, fileStorage, chapters)
         val downloader = EpisodeDownloader(
             httpClient = { error("Publisher downloads are handled by the worker") },
             progressCache = DownloadProgressCache(),
             minContentLength = 1,
         )
-        return Fixture(resolver, publisherFile, tempFile) { isStopped ->
+        return Fixture(resolver, chapters, publisherFile, tempFile) { isStopped ->
             coordinator.downloadIfAvailable(publisherEpisode, downloader, isStopped, isOutOfStorage = { false })
         }
     }
 
     private class Fixture(
         val resolver: MinusPodAudioResolver,
+        val chapters: MinusPodChapterProvider,
         val publisherFile: File,
         val tempFile: File,
         private val attempt: (() -> Boolean) -> EpisodeDownloader.Result?,
