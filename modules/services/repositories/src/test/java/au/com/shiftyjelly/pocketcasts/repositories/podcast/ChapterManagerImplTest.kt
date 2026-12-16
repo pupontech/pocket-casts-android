@@ -9,7 +9,6 @@ import au.com.shiftyjelly.pocketcasts.models.to.ChapterOrigin
 import au.com.shiftyjelly.pocketcasts.models.to.Chapters
 import au.com.shiftyjelly.pocketcasts.models.to.DbChapter
 import au.com.shiftyjelly.pocketcasts.payment.SubscriptionTier
-import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodChapterProvider
 import au.com.shiftyjelly.pocketcasts.repositories.fingerprint.FingerprintTimingManager
 import au.com.shiftyjelly.pocketcasts.sharedtest.InMemoryFeatureFlagRule
 import au.com.shiftyjelly.pocketcasts.utils.AppPlatform
@@ -26,8 +25,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.mockito.kotlin.any
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
@@ -46,7 +43,6 @@ class ChapterManagerImplTest {
         fingerprintTimingManager = Lazy { mock<FingerprintTimingManager>() },
         appPlatform = AppPlatform.Automotive,
         generatedChaptersAvailability = generatedChapters.availability,
-        minusPodChapters = mock(),
     )
 
     @Test
@@ -967,43 +963,6 @@ class ChapterManagerImplTest {
         chapterManager.observerChaptersForEpisode("id").test {
             assertEquals(false, awaitItem().hasHiddenGeneratedChapters)
 
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun `phone chapter observer delivers the MinusPod provider result`() = runBlocking {
-        val minusPodChapters = Chapters(
-            listOf(
-                Chapter(
-                    index = 0,
-                    uiIndex = 1,
-                    title = "MinusPod Intro",
-                    startTime = 0.seconds,
-                    endTime = 30.seconds,
-                    origin = ChapterOrigin.PodcastIndex,
-                ),
-            ),
-        )
-        val provider = mock<MinusPodChapterProvider>()
-        whenever(provider.observeWithFallback(eq("id"), any())).thenReturn(flowOf(minusPodChapters))
-        val phoneManager = ChapterManagerImpl(
-            chapterDao = chapterDao,
-            episodeManager = episodeManager,
-            fingerprintTimingManager = Lazy {
-                mock<FingerprintTimingManager> {
-                    on { mappingVersion }.thenReturn(MutableStateFlow(0L))
-                }
-            },
-            appPlatform = AppPlatform.Phone,
-            generatedChaptersAvailability = generatedChapters.availability,
-            minusPodChapters = provider,
-        )
-        whenever(chapterDao.observeChaptersForEpisode("id")).thenReturn(flowOf(emptyList()))
-        whenever(episodeManager.findEpisodeByUuidFlow("id")).thenReturn(flowOf(PodcastEpisode("id", publishedDate = Date(), duration = 30.0)))
-
-        phoneManager.observerChaptersForEpisode("id").test {
-            assertEquals(minusPodChapters, awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
     }

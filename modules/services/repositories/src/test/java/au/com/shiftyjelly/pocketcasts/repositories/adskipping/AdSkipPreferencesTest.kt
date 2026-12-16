@@ -11,16 +11,6 @@ class AdSkipPreferencesTest {
     private val preferences = AdSkipPreferences(backing)
 
     @Test
-    fun `MinusPod chapter skips are local to one episode and survive a restart`() {
-        preferences.setSkippedMinusPodChapters("one", setOf(-1, -3))
-        val restored = AdSkipPreferences(backing)
-        assertEquals(setOf(-1, -3), restored.skippedMinusPodChapters("one"))
-        assertTrue(restored.skippedMinusPodChapters("two").isEmpty())
-        restored.setSkippedMinusPodChapters("one", emptySet())
-        assertTrue(preferences.skippedMinusPodChapters("one").isEmpty())
-    }
-
-    @Test
     fun `podcast mode defaults to inherit and persists across instances`() {
         assertEquals(PodcastAdSkipMode.INHERIT, preferences.getPodcastMode("podcast-1"))
 

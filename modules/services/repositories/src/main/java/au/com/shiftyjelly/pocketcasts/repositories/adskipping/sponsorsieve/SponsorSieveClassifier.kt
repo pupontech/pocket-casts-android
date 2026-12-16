@@ -116,7 +116,7 @@ object SponsorSieveClassifier {
         if (shouldYield()) throw CancellationException("SponsorSieve scan yielded")
         val tuned = isDimensity1080Tuned
         // Benchmark-selected coarse utterance decoding outperformed fine phrase decoding on the
-        // independent MinusPod set (19.42 vs 22.49 editorial s/h; 73.4% vs 64.9% IoU break precision).
+        // independent held-out set (19.42 vs 22.49 editorial s/h; 73.4% vs 64.9% IoU break precision).
         val utterances = AdUtteranceBuilder.build(segments, silenceRangesMs)
         if (utterances.isEmpty()) return@withContext emptyList()
         val effectiveSilences = if (silenceRangesMs.isNotEmpty()) {

@@ -47,7 +47,6 @@ import au.com.shiftyjelly.pocketcasts.models.to.PodcastGrouping
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.AdSkipPreferences
 import au.com.shiftyjelly.pocketcasts.repositories.adskipping.EnglishAdSpeechModel
-import au.com.shiftyjelly.pocketcasts.repositories.adskipping.minuspod.MinusPodAudioResolver
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.GeneratedChaptersAvailability
 import au.com.shiftyjelly.pocketcasts.repositories.podcast.PodcastManager
@@ -108,8 +107,6 @@ class PlaybackSettingsFragment : BaseFragment() {
     @Inject lateinit var englishAdSpeechModel: EnglishAdSpeechModel
 
     @Inject lateinit var adSkipPreferences: AdSkipPreferences
-
-    @Inject lateinit var minusPodAudioResolver: MinusPodAudioResolver
 
     @Inject lateinit var playbackManager: PlaybackManager
 
@@ -419,7 +416,6 @@ class PlaybackSettingsFragment : BaseFragment() {
                             AdSkippingSettingsSection(
                                 englishAdSpeechModel = englishAdSpeechModel,
                                 adSkipPreferences = adSkipPreferences,
-                                minusPodAudioResolver = minusPodAudioResolver,
                                 playbackManager = playbackManager,
                                 applicationScope = applicationScope,
                             )
