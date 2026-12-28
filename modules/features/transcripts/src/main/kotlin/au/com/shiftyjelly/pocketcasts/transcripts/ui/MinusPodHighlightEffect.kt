@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import au.com.shiftyjelly.pocketcasts.models.to.Transcript
+import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackState
 import kotlinx.coroutines.delay
@@ -25,6 +26,10 @@ internal fun MinusPodHighlightEffect(
             update(HighlightState())
             return@LaunchedEffect
         }
+        val timed = transcript.entries.any {
+            it is TranscriptEntry.Text && it.startTimeMs >= 0 && it.endTimeMs > it.startTimeMs
+        }
+        if (!timed) return@LaunchedEffect
         var index = 0
         do {
             val episode = playbackManager.getCurrentEpisode()?.takeIf { it.uuid == uuid }

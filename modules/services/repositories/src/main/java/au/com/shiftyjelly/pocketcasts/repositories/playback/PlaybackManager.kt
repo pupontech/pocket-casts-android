@@ -417,6 +417,8 @@ open class PlaybackManager @Inject constructor(
         }
     }
 
+    fun observeMinusPodPlayback(episodeUuid: String) = minusPodController.observePlaybackSource(episodeUuid)
+
     fun isMinusPodPlayback(episodeUuid: String): Boolean {
         val episode = getCurrentEpisode() ?: return false
         return episode.uuid == episodeUuid &&

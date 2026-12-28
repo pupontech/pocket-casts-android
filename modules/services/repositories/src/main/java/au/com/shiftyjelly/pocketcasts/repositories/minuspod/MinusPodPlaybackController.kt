@@ -37,6 +37,8 @@ class MinusPodPlaybackController @Inject constructor(
         this.host = host
     }
 
+    fun observePlaybackSource(episodeUuid: String) = minusPodChapterProvider.observePlaybackSource(episodeUuid)
+
     fun onEpisodeChanged(episodeUuid: String) {
         if (activeMinusPodStreamUuid != episodeUuid) {
             activeMinusPodStreamUuid = null

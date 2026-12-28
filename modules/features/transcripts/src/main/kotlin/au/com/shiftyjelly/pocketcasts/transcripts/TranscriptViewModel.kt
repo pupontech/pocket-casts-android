@@ -125,7 +125,20 @@ class TranscriptViewModel @AssistedInject constructor(
     private var loadTranscriptJob: Job? = null
     private var searchJob: Job? = null
 
+    private var sourceJob: Job? = null
+
     fun loadTranscript(episodeUuid: String) {
+        sourceJob?.cancel()
+        loadTranscriptJob?.cancel()
+        sourceJob = viewModelScope.launch {
+            playbackManager.observeMinusPodPlayback(episodeUuid).collect { minusPodAudio ->
+                loadForSource(episodeUuid, minusPodAudio)
+            }
+        }
+    }
+
+    private fun loadForSource(episodeUuid: String, minusPodAudio: Boolean?) {
+        activeTapResolve?.cancel()
         loadTranscriptJob?.cancel()
         syncedStateJob?.cancel()
         syncedPlaybackJob?.cancel()
@@ -135,13 +148,15 @@ class TranscriptViewModel @AssistedInject constructor(
             _uiState.update { state ->
                 state.copy(
                     transcriptState = TranscriptState.Loading,
+                    isMinusPodAudio = minusPodAudio == true,
                     searchState = SearchState.Empty,
                     syncedState = FingerprintTimingManager.State.Idle,
                 )
             }
 
             updateEpisodeMetadata(episodeUuid)
-            val transcriptState = when (val transcript = transcriptManager.loadTranscript(episodeUuid)) {
+            val transcript = transcriptManager.loadTranscript(episodeUuid, preferMinusPod = minusPodAudio != false)
+            val transcriptState = when (transcript) {
                 is Transcript.Text -> if (transcript.entries.isNotEmpty()) {
                     TranscriptState.Loaded(transcript)
                 } else {
@@ -172,7 +187,7 @@ class TranscriptViewModel @AssistedInject constructor(
             }
             _uiState.update { state -> state.copy(transcriptState = transcriptState) }
 
-            if (transcriptState is TranscriptState.Loaded && transcriptState.transcript is Transcript.Text && transcriptState.transcript.isGenerated) {
+            if (_uiState.value.canUseFingerprint) {
                 observeSyncedState()
                 // Playback can start after the transcript is shown, for example from the episode details toolbar.
                 observePlaybackForSyncing(episodeUuid)
@@ -614,6 +629,7 @@ data class UiState(
     val paywallOffer: PaywallOffer,
     val syncedState: FingerprintTimingManager.State = FingerprintTimingManager.State.Idle,
     val playingEpisodeUuid: String? = null,
+    val isMinusPodAudio: Boolean = false,
 ) {
     val isPaywallVisible get() = !isPlusUser && (transcriptState as? TranscriptState.Loaded)?.transcript?.isGenerated == true
 
@@ -621,13 +637,19 @@ data class UiState(
 
     val transcriptEpisodeUuid get() = (transcriptState as? TranscriptState.Loaded)?.transcript?.episodeUuid
 
-    val isSyncedActive get() = isGeneratedTextTranscript && syncedState is FingerprintTimingManager.State.Active &&
+    val canUseFingerprint: Boolean
+        get() {
+            val text = (transcriptState as? TranscriptState.Loaded)?.transcript as? Transcript.Text ?: return false
+            return !isMinusPodAudio && !text.usesMinusPodTimeline
+        }
+
+    val isSyncedActive get() = canUseFingerprint && syncedState is FingerprintTimingManager.State.Active &&
         transcriptEpisodeUuid != null &&
         transcriptEpisodeUuid == playingEpisodeUuid
 
     val isGeneratedTextTranscript get() = ((transcriptState as? TranscriptState.Loaded)?.transcript as? Transcript.Text)?.isGenerated == true
 
-    val isTapToSeekAvailable get() = isGeneratedTextTranscript &&
+    val isTapToSeekAvailable get() = canUseFingerprint && isGeneratedTextTranscript &&
         !isPaywallVisible &&
         transcriptEpisodeUuid != null &&
         transcriptEpisodeUuid == playingEpisodeUuid

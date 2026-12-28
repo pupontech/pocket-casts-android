@@ -86,6 +86,22 @@ class MinusPodChapterProviderTest {
     }
 
     @Test
+    fun `source follows the selected episode through stream fallback and download playback`() = runBlocking<Unit> {
+        val provider = provider()
+        provider.observePlaybackSource("ep-1").test {
+            assertEquals(null, awaitItem())
+            provider.onPlaybackSource("ep-1", true)
+            assertEquals(true, awaitItem())
+            provider.onPlaybackSource("ep-1", false)
+            assertEquals(false, awaitItem())
+            provider.onPlaybackSource("ep-1", true, "ep-1.minuspod.mp3")
+            assertEquals(true, awaitItem())
+            provider.onEpisodeChanged("ep-2")
+            assertEquals(null, awaitItem())
+        }
+    }
+
+    @Test
     fun `active MinusPod stream serves cut-timeline JSON chapters and snaps last endTime to player duration`() = runBlocking<Unit> {
         val episode = PodcastEpisode(uuid = "ep-1", podcastUuid = "pod-1", duration = 600.0, publishedDate = Date())
         val episodeFlow = MutableStateFlow(episode)

@@ -65,9 +65,7 @@ class MinusPodTranscriptProvider @Inject constructor(
                 if (entries.none { it is TranscriptEntry.Text && it.value.isNotBlank() }) continue
                 val transcript = Transcript.Text(
                     entries = entries,
-                    usesMinusPodTimeline = entries.any {
-                        it is TranscriptEntry.Text && it.startTimeMs >= 0 && it.endTimeMs > it.startTimeMs
-                    },
+                    usesMinusPodTimeline = true,
                     type = type,
                     url = link.url,
                     // This flag means Pocket Casts-generated (Plus), not any machine-generated text.
