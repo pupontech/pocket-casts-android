@@ -417,6 +417,13 @@ open class PlaybackManager @Inject constructor(
         }
     }
 
+    fun isMinusPodPlayback(episodeUuid: String): Boolean {
+        val episode = getCurrentEpisode() ?: return false
+        return episode.uuid == episodeUuid &&
+            player?.episodeUuid == episodeUuid &&
+            minusPodController.isCutAudioActive(episode)
+    }
+
     fun getCurrentEpisode(): BaseEpisode? {
         return upNextQueue.currentEpisode
     }

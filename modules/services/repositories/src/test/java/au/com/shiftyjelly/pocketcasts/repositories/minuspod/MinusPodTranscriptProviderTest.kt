@@ -49,6 +49,7 @@ class MinusPodTranscriptProviderTest {
 
         assertEquals("Episode text", transcript.buildString())
         assertFalse(transcript.isGenerated)
+        assertTrue(transcript.usesMinusPodTimeline)
         assertEquals("episode", transcript.episodeUuid)
         assertEquals("podcast", transcript.podcastUuid)
     }

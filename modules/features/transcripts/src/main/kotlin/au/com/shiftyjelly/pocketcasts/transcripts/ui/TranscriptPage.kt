@@ -80,7 +80,8 @@ fun TranscriptPage(
     val theme = rememberTranscriptTheme()
     val listState = rememberLazyListState()
 
-    val syncableEpisodeUuid = uiState.transcriptEpisodeUuid.takeIf { uiState.isTextTranscriptLoaded }
+    val text = (uiState.transcriptState as? TranscriptState.Loaded)?.transcript as? Transcript.Text
+    val syncableEpisodeUuid = text?.takeUnless { it.usesMinusPodTimeline }?.episodeUuid
     DisposableEffect(fingerprintTimingManager, syncableEpisodeUuid) {
         if (syncableEpisodeUuid != null) {
             fingerprintTimingManager?.onTranscriptShown(syncableEpisodeUuid)
@@ -92,7 +93,7 @@ fun TranscriptPage(
         }
     }
 
-    var highlightState by remember { mutableStateOf(HighlightState()) }
+    var highlightState by remember(text) { mutableStateOf(HighlightState()) }
     var hasInitiallyScrolled by remember { mutableStateOf(false) }
     var isAutoScrollSuppressed by remember { mutableStateOf(false) }
     var pendingSeek by remember { mutableStateOf<PendingTapSeek?>(null) }
@@ -232,14 +233,18 @@ fun TranscriptPage(
         listState = listState,
     )
 
-    HighlightEffect(
-        uiState = uiState,
-        fingerprintTimingManager = fingerprintTimingManager,
-        playbackManager = playbackManager,
-        pendingSeek = pendingSeek,
-        onConsumePendingSeek = { pendingSeek = null },
-        onHighlightChange = { highlightState = it },
-    )
+    if (text?.usesMinusPodTimeline == true && playbackManager != null) {
+        MinusPodHighlightEffect(text, playbackManager, playbackState) { highlightState = it }
+    } else {
+        HighlightEffect(
+            uiState = uiState,
+            fingerprintTimingManager = fingerprintTimingManager,
+            playbackManager = playbackManager,
+            pendingSeek = pendingSeek,
+            onConsumePendingSeek = { pendingSeek = null },
+            onHighlightChange = { highlightState = it },
+        )
+    }
 
     AutoScrollEffect(
         highlightIndex = highlightState.entryIndex,
@@ -264,7 +269,8 @@ fun TranscriptPage(
         },
     )
 
-    KeepScreenOnEffect(keepOn = uiState.isSyncedActive)
+    val followingMinusPod = text?.usesMinusPodTimeline == true && isPlaying && highlightState.entryIndex != null
+    KeepScreenOnEffect(keepOn = uiState.isSyncedActive || followingMinusPod)
 
     TranscriptMessageEffect(viewModel = viewModel)
 }
