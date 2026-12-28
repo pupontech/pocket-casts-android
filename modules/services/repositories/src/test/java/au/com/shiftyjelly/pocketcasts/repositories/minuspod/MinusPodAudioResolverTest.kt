@@ -436,6 +436,73 @@ class MinusPodAudioResolverTest {
         assertNull(MinusPodAudioResolver.parseItunesDurationMs("not-a-duration"))
     }
 
+    @Test
+    fun `parses show notes preferring content encoded over description and itunes summary`() = runBlocking {
+        val prefs = mock<MinusPodPreferences>()
+        whenever(prefs.getMinusPodConfig()).thenReturn(
+            MinusPodConfig(enabled = true, baseUrl = "https://minuspod.example.com", feedKey = "secret123"),
+        )
+        val podcast = Podcast(uuid = "pod-1", title = "Pivot")
+        val xml = """
+            <rss xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+              <channel>
+                <item>
+                  <title>Full Notes Episode</title>
+                  <description><![CDATA[<p>Short description</p>]]></description>
+                  <content:encoded><![CDATA[<h2>Full Notes</h2><p>Detailed HTML</p>]]></content:encoded>
+                  <itunes:summary>Plain summary</itunes:summary>
+                  <enclosure url="/episodes/full.mp3?key=secret123" type="audio/mpeg"/>
+                </item>
+                <item>
+                  <title>Description Only Episode</title>
+                  <description><![CDATA[<p>Only description</p>]]></description>
+                  <itunes:summary>Plain summary</itunes:summary>
+                  <enclosure url="/episodes/desc.mp3?key=secret123" type="audio/mpeg"/>
+                </item>
+                <item>
+                  <title>Summary Only Episode</title>
+                  <itunes:summary>Only summary</itunes:summary>
+                  <enclosure url="/episodes/sum.mp3?key=secret123" type="audio/mpeg"/>
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val resolver = MinusPodAudioResolver(
+            minusPodPreferences = prefs,
+            findPodcastByUuid = { podcast },
+            mediaClient = Lazy {
+                fakeCallFactory { url ->
+                    when {
+                        url.contains("/opml/") -> 200 to sampleOpml
+                        url.contains("/pivot?") -> 200 to xml
+                        else -> error("Unexpected request")
+                    }
+                }
+            },
+            clockMs = { 1_000_000L },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        assertEquals(
+            "<h2>Full Notes</h2><p>Detailed HTML</p>",
+            resolver.resolveEpisodeShowNotes(
+                PodcastEpisode(uuid = "ep-1", podcastUuid = "pod-1", title = "Full Notes Episode", publishedDate = Date()),
+            ),
+        )
+        assertEquals(
+            "<p>Only description</p>",
+            resolver.resolveEpisodeShowNotes(
+                PodcastEpisode(uuid = "ep-2", podcastUuid = "pod-1", title = "Description Only Episode", publishedDate = Date()),
+            ),
+        )
+        assertEquals(
+            "Only summary",
+            resolver.resolveEpisodeShowNotes(
+                PodcastEpisode(uuid = "ep-3", podcastUuid = "pod-1", title = "Summary Only Episode", publishedDate = Date()),
+            ),
+        )
+    }
+
     private fun fakeCallFactory(handler: (String) -> Pair<Int, String>): Call.Factory = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()

@@ -3,6 +3,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.shownotes
 import au.com.shiftyjelly.pocketcasts.coroutines.di.ApplicationScope
 import au.com.shiftyjelly.pocketcasts.models.db.dao.TranscriptDao
 import au.com.shiftyjelly.pocketcasts.repositories.BuildConfig
+import au.com.shiftyjelly.pocketcasts.repositories.minuspod.MinusPodShowNotesProvider
 import au.com.shiftyjelly.pocketcasts.servers.ShowNotesServiceManager
 import au.com.shiftyjelly.pocketcasts.servers.podcast.TranscriptService
 import au.com.shiftyjelly.pocketcasts.servers.shownotes.ShowNotesState
@@ -20,21 +21,25 @@ class ShowNotesManager @Inject constructor(
     private val transcriptDao: TranscriptDao,
     private val transcriptsService: TranscriptService,
     showNotesProcessorFactory: ShowNotesProcessor.Factory,
+    private val minusPodShowNotes: MinusPodShowNotesProvider,
 ) {
     private val showNotesProcessor = showNotesProcessorFactory.create(BuildConfig.SERVER_SHOW_NOTES_URLS.toHttpUrl())
 
-    fun loadShowNotesFlow(podcastUuid: String, episodeUuid: String): Flow<ShowNotesState> = showNotesServiceManager.loadShowNotesFlow(
-        podcastUuid = podcastUuid,
+    fun loadShowNotesFlow(podcastUuid: String, episodeUuid: String): Flow<ShowNotesState> = minusPodShowNotes.observeWithFallback(
         episodeUuid = episodeUuid,
-        processShowNotes = { showNotes ->
-            scope.launch {
-                showNotesProcessor.process(
-                    podcastUuid = podcastUuid,
-                    episodeUuid = episodeUuid,
-                    showNotes = showNotes,
-                )
-            }
-        },
+        upstream = showNotesServiceManager.loadShowNotesFlow(
+            podcastUuid = podcastUuid,
+            episodeUuid = episodeUuid,
+            processShowNotes = { showNotes ->
+                scope.launch {
+                    showNotesProcessor.process(
+                        podcastUuid = podcastUuid,
+                        episodeUuid = episodeUuid,
+                        showNotes = showNotes,
+                    )
+                }
+            },
+        ),
     )
 
     suspend fun downloadToCacheShowNotes(podcastUuid: String, episodeUuid: String) {
@@ -56,17 +61,20 @@ class ShowNotesManager @Inject constructor(
         )
     }
 
-    suspend fun loadShowNotes(podcastUuid: String, episodeUuid: String): ShowNotesState = showNotesServiceManager.loadShowNotes(
-        podcastUuid = podcastUuid,
+    suspend fun loadShowNotes(podcastUuid: String, episodeUuid: String): ShowNotesState = minusPodShowNotes.resolveWithFallback(
         episodeUuid = episodeUuid,
-        processShowNotes = { showNotes ->
-            scope.launch {
-                showNotesProcessor.process(
-                    podcastUuid = podcastUuid,
-                    episodeUuid = episodeUuid,
-                    showNotes = showNotes,
-                )
-            }
-        },
+        upstream = showNotesServiceManager.loadShowNotes(
+            podcastUuid = podcastUuid,
+            episodeUuid = episodeUuid,
+            processShowNotes = { showNotes ->
+                scope.launch {
+                    showNotesProcessor.process(
+                        podcastUuid = podcastUuid,
+                        episodeUuid = episodeUuid,
+                        showNotes = showNotes,
+                    )
+                }
+            },
+        ),
     )
 }

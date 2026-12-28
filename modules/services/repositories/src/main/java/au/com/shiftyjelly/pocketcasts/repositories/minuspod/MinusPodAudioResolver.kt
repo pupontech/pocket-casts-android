@@ -86,6 +86,7 @@ class MinusPodAudioResolver internal constructor(
         val durationMs: Long? = null,
         val itunesTitle: String? = null,
         val normalizedItunesTitle: String? = null,
+        val showNotes: String? = null,
     )
 
     data class TranscriptLink(val url: String, val mimeType: String)
@@ -162,6 +163,12 @@ class MinusPodAudioResolver internal constructor(
         }
         if (links.isEmpty()) return null
         return ResolvedChapters(links = links, durationMs = item.durationMs)
+    }
+
+    /** Reads show notes from the matched MinusPod RSS item without probing audio. */
+    suspend fun resolveEpisodeShowNotes(episode: BaseEpisode): String? {
+        val (_, item) = matchEpisodeItem(episode) ?: return null
+        return item.showNotes
     }
 
     internal suspend fun fetchTranscript(link: TranscriptLink): String? = withContext(ioDispatcher) {
@@ -394,6 +401,7 @@ class MinusPodAudioResolver internal constructor(
 
     companion object {
         private const val PODCAST_INDEX_NAMESPACE = "https://podcastindex.org/namespace/1.0"
+        private const val CONTENT_NAMESPACE = "http://purl.org/rss/1.0/modules/content"
         private const val ITUNES_NAMESPACE_HTTP = "http://www.itunes.com/dtds/podcast-1.0.dtd"
         private const val ITUNES_NAMESPACE_HTTPS = "https://www.itunes.com/dtds/podcast-1.0.dtd"
         private const val DEFAULT_CHAPTERS_MIME_TYPE = "application/json+chapters"
@@ -570,6 +578,9 @@ class MinusPodAudioResolver internal constructor(
                 val chapters = mutableListOf<ChaptersLink>()
                 var durationMs: Long? = null
                 var itunesTitle: String? = null
+                var contentEncoded: String? = null
+                var itunesSummary: String? = null
+                val description = firstChildText(item, "description")?.trim()?.takeIf { it.isNotEmpty() }
                 val children = item.childNodes
                 for (index in 0 until children.length) {
                     val child = children.item(index) as? Element ?: continue
@@ -598,6 +609,14 @@ class MinusPodAudioResolver internal constructor(
                         itunesTitle == null && isItunesTitle(child, namespace) -> {
                             itunesTitle = child.textContent?.trim()?.takeIf { it.isNotEmpty() }
                         }
+
+                        contentEncoded == null && isContentEncoded(child, namespace) -> {
+                            contentEncoded = child.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                        }
+
+                        itunesSummary == null && isItunesSummary(child, namespace) -> {
+                            itunesSummary = child.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                        }
                     }
                 }
                 result += MinusPodItem(
@@ -612,6 +631,7 @@ class MinusPodAudioResolver internal constructor(
                     durationMs = durationMs,
                     itunesTitle = itunesTitle,
                     normalizedItunesTitle = itunesTitle?.let(::normalizeTitle),
+                    showNotes = contentEncoded ?: description ?: itunesSummary,
                 )
             }
             return result
@@ -677,6 +697,24 @@ class MinusPodAudioResolver internal constructor(
                 return true
             }
             return element.tagName.equals("itunes:title", ignoreCase = true)
+        }
+
+        private fun isContentEncoded(element: Element, namespace: String?): Boolean {
+            if (element.localName.equals("encoded", ignoreCase = true) &&
+                namespace == CONTENT_NAMESPACE
+            ) {
+                return true
+            }
+            return element.tagName.equals("content:encoded", ignoreCase = true)
+        }
+
+        private fun isItunesSummary(element: Element, namespace: String?): Boolean {
+            if (element.localName.equals("summary", ignoreCase = true) &&
+                (namespace == ITUNES_NAMESPACE_HTTP || namespace == ITUNES_NAMESPACE_HTTPS)
+            ) {
+                return true
+            }
+            return element.tagName.equals("itunes:summary", ignoreCase = true)
         }
 
         internal fun parseItunesDurationMs(raw: String): Long? {
