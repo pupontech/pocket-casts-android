@@ -81,7 +81,7 @@ fun TranscriptPage(
     val listState = rememberLazyListState()
 
     val text = (uiState.transcriptState as? TranscriptState.Loaded)?.transcript as? Transcript.Text
-    val syncableEpisodeUuid = text?.takeUnless { it.usesMinusPodTimeline }?.episodeUuid
+    val syncableEpisodeUuid = text?.episodeUuid.takeIf { uiState.canUseFingerprint }
     DisposableEffect(fingerprintTimingManager, syncableEpisodeUuid) {
         if (syncableEpisodeUuid != null) {
             fingerprintTimingManager?.onTranscriptShown(syncableEpisodeUuid)

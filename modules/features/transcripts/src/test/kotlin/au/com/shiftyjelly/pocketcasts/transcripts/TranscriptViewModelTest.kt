@@ -91,7 +91,9 @@ class TranscriptViewModelTest {
         on { stateFlow } doReturn syncedStateFlow
     }
     private val userSeeksFlow = MutableSharedFlow<Unit>()
+    private val minusPodAudio = MutableStateFlow<Boolean?>(null)
     private val playbackManager = mock<PlaybackManager> {
+        on { observeMinusPodPlayback(any()) } doReturn minusPodAudio
         on { playbackStateFlow } doReturn playbackStateFlow
         on { userSeeks } doReturn userSeeksFlow
     }
@@ -254,7 +256,34 @@ class TranscriptViewModelTest {
     }
 
     @Test
-    fun `external transcripts never use the generated transcript fingerprint timeline`() = runTest {
+    fun `reader switches transcripts on publisher fallback and return to cut audio`() = runTest {
+        setUpTapToSeek()
+        transcriptManager.avaiableTranscript = Transcript.TextPreview
+        val cut = Transcript.TextPreview.copy(usesMinusPodTimeline = true)
+        transcriptManager.minusPodTranscript = cut
+        syncedStateFlow.value = FingerprintTimingManager.State.Active(coverage = 1)
+        minusPodAudio.value = true
+        viewModel.loadTranscript("episode-uuid")
+        runCurrent()
+        assertEquals(TranscriptState.Loaded(cut), viewModel.uiState.value.transcriptState)
+        assertFalse(viewModel.uiState.value.isSyncedActive)
+        verify(fingerprintTimingManager, never()).onTranscriptShown(any())
+
+        minusPodAudio.value = false
+        runCurrent()
+        assertEquals(TranscriptState.Loaded(Transcript.TextPreview), viewModel.uiState.value.transcriptState)
+        assertTrue(viewModel.uiState.value.isSyncedActive)
+        assertFalse(viewModel.uiState.value.isTapToSeekAvailable)
+
+        minusPodAudio.value = true
+        runCurrent()
+        assertEquals(TranscriptState.Loaded(cut), viewModel.uiState.value.transcriptState)
+        assertFalse(viewModel.uiState.value.isSyncedActive)
+    }
+
+    @Test
+    fun `publisher text on cut audio never uses the original fingerprint timeline`() = runTest {
+        minusPodAudio.value = true
         setUpTapToSeek()
         transcriptManager.avaiableTranscript = Transcript.TextPreview
         syncedStateFlow.value = FingerprintTimingManager.State.Active(coverage = 1)
@@ -926,6 +955,7 @@ class TranscriptViewModelTest {
 
 private class TestTranscriptManager : TranscriptManager {
     var avaiableTranscript: Transcript = Transcript.TextPreview
+    var minusPodTranscript: Transcript.Text? = null
     var shouldLoadTranscripts = true
 
     override fun observeIsTranscriptAvailable(episodeUuid: String, preferMinusPod: Boolean) = emptyFlow<Boolean>()
@@ -934,6 +964,7 @@ private class TestTranscriptManager : TranscriptManager {
 
     override suspend fun loadTranscript(episodeUuid: String, preferMinusPod: Boolean): Transcript? {
         yield()
+        if (preferMinusPod) minusPodTranscript?.let { return it }
         return avaiableTranscript.takeIf { shouldLoadTranscripts }
     }
 

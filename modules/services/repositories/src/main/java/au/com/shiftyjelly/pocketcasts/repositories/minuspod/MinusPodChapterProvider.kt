@@ -67,6 +67,11 @@ class MinusPodChapterProvider internal constructor(
     private val session = MutableStateFlow<Session?>(null)
     private val selectionVersion = MutableStateFlow(0L)
 
+    // No session for this episode means the reader is previewing it before playback.
+    internal fun observePlaybackSource(episodeUuid: String): Flow<Boolean?> = session
+        .map { it?.takeIf { current -> current.uuid == episodeUuid }?.source?.isMinusPod }
+        .distinctUntilChanged()
+
     fun onEpisodeChanged(episodeUuid: String) {
         session.update { it?.takeIf { current -> current.uuid == episodeUuid } }
     }
