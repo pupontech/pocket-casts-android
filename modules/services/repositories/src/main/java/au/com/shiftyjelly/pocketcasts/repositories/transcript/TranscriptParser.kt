@@ -8,10 +8,13 @@ import androidx.core.text.HtmlCompat
 import androidx.core.text.getSpans
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.VoiceSpan
+import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.subrip.SubripParser
-import androidx.media3.extractor.text.webvtt.WebvttParser
+import androidx.media3.extractor.text.webvtt.WebvttCueInfo
+import androidx.media3.extractor.text.webvtt.WebvttCueParser
+import androidx.media3.extractor.text.webvtt.WebvttParserUtil
 import au.com.shiftyjelly.pocketcasts.models.converter.TranscriptCue
 import au.com.shiftyjelly.pocketcasts.models.converter.TranscriptSegments
 import au.com.shiftyjelly.pocketcasts.models.to.TranscriptEntry
@@ -52,10 +55,47 @@ internal abstract class SubtitleParser(
     protected abstract fun toEntries(cue: Cue, startTimeMs: Long, endTimeMs: Long): List<TranscriptEntry>
 }
 
-internal class WebVttParser : SubtitleParser(WebvttParser()) {
+internal class WebVttParser : TranscriptParser {
     override val type get() = TranscriptType.Vtt
 
-    override fun toEntries(cue: Cue, startTimeMs: Long, endTimeMs: Long): List<TranscriptEntry> {
+    override fun parse(source: BufferedSource) = runCatching {
+        val data = ParsableByteArray(source.use { it.readByteArray() })
+        WebvttParserUtil.validateWebvttHeaderLine(data)
+        skipUntilBlankLine(data)
+        val cues = ArrayList<WebvttCueInfo>()
+        while (true) {
+            val lineStart = data.getPosition()
+            val line = data.readLine() ?: break
+            when {
+                line.isEmpty() -> Unit
+
+                line.startsWith("NOTE") -> skipUntilBlankLine(data)
+
+                line == "STYLE" -> skipUntilBlankLine(data)
+
+                else -> {
+                    data.setPosition(lineStart)
+                    WebvttCueParser.parseCue(data, emptyList())?.let(cues::add)
+                }
+            }
+        }
+        // Media3's legacy WebVttSubtitle scans every cue for each event (O(n^2)), so long
+        // episode transcripts parse slowly enough to hit load timeouts. Parse cues linearly
+        // with Media3's own cue parser instead.
+        cues.sortBy { it.startTimeUs }
+        cues.flatMap { cueInfo ->
+            toEntries(cueInfo.cue, cueInfo.startTimeUs / 1000, cueInfo.endTimeUs / 1000)
+        }
+    }
+
+    private fun skipUntilBlankLine(data: ParsableByteArray) {
+        while (true) {
+            val line = data.readLine() ?: return
+            if (line.isEmpty()) return
+        }
+    }
+
+    internal fun toEntries(cue: Cue, startTimeMs: Long, endTimeMs: Long): List<TranscriptEntry> {
         val cueText = cue.text
         if (cueText.isNullOrEmpty()) {
             return emptyList()

@@ -94,7 +94,7 @@ class MinusPodTranscriptProvider @Inject constructor(
     private data class CachedTranscript(val savedAtMs: Long, val transcript: Transcript.Text)
 
     companion object {
-        private const val LOAD_TIMEOUT_MS = 12_000L
+        private const val LOAD_TIMEOUT_MS = 30_000L
         private const val CACHE_TTL_MS = 3 * 60 * 1_000L
     }
 }

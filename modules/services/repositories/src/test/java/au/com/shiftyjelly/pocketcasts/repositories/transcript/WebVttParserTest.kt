@@ -51,4 +51,35 @@ class WebVttParserTest {
             entries,
         )
     }
+
+    @Test
+    fun `skips comments styles and cue identifiers`() {
+        val subtitles = """
+            |WEBVTT
+            |
+            |NOTE this is a comment
+            |spanning two lines
+            |
+            |STYLE
+            |::cue { color: red; }
+            |
+            |cue-id-1
+            |00:00.000 --> 00:01.000
+            |First line
+            |
+            |00:01.000 --> 00:02.000
+            |Second line
+        """.trimMargin()
+        val source = Buffer().writeUtf8(subtitles)
+
+        val entries = parser.parse(source).getOrThrow()
+
+        assertEquals(
+            listOf(
+                TranscriptEntry.Text("First line", startTimeMs = 0, endTimeMs = 1000),
+                TranscriptEntry.Text("Second line", startTimeMs = 1000, endTimeMs = 2000),
+            ),
+            entries,
+        )
+    }
 }

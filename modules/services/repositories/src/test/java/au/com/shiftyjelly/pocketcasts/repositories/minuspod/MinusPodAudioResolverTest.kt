@@ -290,6 +290,50 @@ class MinusPodAudioResolverTest {
     }
 
     @Test
+    fun `matches episodes whose Pocket Casts title comes from itunes title`() {
+        val xml = """
+            <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+              <channel>
+                <item>
+                  <title>723: The Musicians Are Hungry</title>
+                  <itunes:title>The Musicians Are Hungry</itunes:title>
+                  <pubDate>Thu, 24 Dec 2026 15:54:05 +0000</pubDate>
+                  <enclosure url="https://minuspod.example.com/episodes/atp/atp723.mp3?key=secret123" type="audio/mpeg" />
+                </item>
+                <item>
+                  <title>633: Moonshoot</title>
+                  <itunes:title>Moonshoot</itunes:title>
+                  <pubDate>Thu, 10 Jul 2025 20:00:00 +0000</pubDate>
+                  <enclosure url="https://minuspod.example.com/episodes/atp/atp633.mp3?key=secret123" type="audio/mpeg" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val items = MinusPodAudioResolver.parseRss(xml)
+        val current = PodcastEpisode(
+            uuid = "ep-723",
+            podcastUuid = "pod-1",
+            title = "The Musicians Are Hungry",
+            publishedDate = Date.from(Instant.parse("2026-12-24T15:54:05Z")),
+        )
+        val short = PodcastEpisode(
+            uuid = "ep-633",
+            podcastUuid = "pod-1",
+            title = "Moonshoot",
+            publishedDate = Date.from(Instant.parse("2025-07-10T20:00:00Z")),
+        )
+
+        assertEquals(
+            "https://minuspod.example.com/episodes/atp/atp723.mp3?key=secret123",
+            MinusPodAudioResolver.matchEpisode(current, items)?.enclosureUrl,
+        )
+        assertEquals(
+            "https://minuspod.example.com/episodes/atp/atp633.mp3?key=secret123",
+            MinusPodAudioResolver.matchEpisode(short, items)?.enclosureUrl,
+        )
+    }
+
+    @Test
     fun `resolves namespaced transcript links with feed key without probing audio`() = runBlocking {
         val prefs = mock<MinusPodPreferences>()
         whenever(prefs.getMinusPodConfig()).thenReturn(

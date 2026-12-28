@@ -84,6 +84,8 @@ class MinusPodAudioResolver internal constructor(
         val transcripts: List<TranscriptLink> = emptyList(),
         val chapters: List<ChaptersLink> = emptyList(),
         val durationMs: Long? = null,
+        val itunesTitle: String? = null,
+        val normalizedItunesTitle: String? = null,
     )
 
     data class TranscriptLink(val url: String, val mimeType: String)
@@ -395,11 +397,11 @@ class MinusPodAudioResolver internal constructor(
         private const val ITUNES_NAMESPACE_HTTP = "http://www.itunes.com/dtds/podcast-1.0.dtd"
         private const val ITUNES_NAMESPACE_HTTPS = "https://www.itunes.com/dtds/podcast-1.0.dtd"
         private const val DEFAULT_CHAPTERS_MIME_TYPE = "application/json+chapters"
-        private const val RESOLVE_TIMEOUT_MS = 8_000L
+        private const val RESOLVE_TIMEOUT_MS = 15_000L
         private const val OPML_TTL_MS = 10 * 60 * 1_000L
         private const val RSS_TTL_MS = 3 * 60 * 1_000L
         private const val PUB_DATE_TOLERANCE_MS = 36 * 60 * 60 * 1_000L
-        internal const val MAX_XML_BYTES = 4 * 1024 * 1024
+        internal const val MAX_XML_BYTES = 8 * 1024 * 1024
 
         private val TITLE_NON_ALNUM = Regex("[^\\p{L}\\p{M}\\p{N}]+")
         private val TRAILING_PODCAST_SUFFIX = Regex("\\s+(podcast|show|audio)$")
@@ -488,8 +490,11 @@ class MinusPodAudioResolver internal constructor(
             val targetTitle = normalizeTitle(episode.title)
             if (targetTitle.isEmpty()) return null
 
-            // 1. Exact normalized title match
-            val exactMatches = items.filter { it.normalizedTitle == targetTitle }
+            // 1. Exact normalized title match. Pocket Casts stores the short <itunes:title>
+            // (e.g. ATP episode 723 "The Musicians Are Hungry") while MinusPod serves <title>.
+            val exactMatches = items.filter {
+                it.normalizedTitle == targetTitle || it.normalizedItunesTitle == targetTitle
+            }
             val episodePubMs = episode.publishedDate.time
             if (exactMatches.isNotEmpty()) {
                 val nearby = exactMatches.filter {
@@ -508,11 +513,16 @@ class MinusPodAudioResolver internal constructor(
                 if (itemPubMs == null || abs(itemPubMs - episodePubMs) > PUB_DATE_TOLERANCE_MS) {
                     continue
                 }
-                val itemTokens = item.normalizedTitle.split(' ').filter { it.length >= 2 }.toSet()
-                if (itemTokens.isEmpty()) continue
-                val intersection = targetTokens.intersect(itemTokens).size
-                val union = targetTokens.union(itemTokens).size
-                val jaccard = intersection.toDouble() / union.toDouble()
+                val jaccard = listOfNotNull(item.normalizedTitle, item.normalizedItunesTitle).maxOfOrNull { itemTitle ->
+                    val itemTokens = itemTitle.split(' ').filter { it.length >= 2 }.toSet()
+                    if (itemTokens.isEmpty()) {
+                        0.0
+                    } else {
+                        val intersection = targetTokens.intersect(itemTokens).size
+                        val union = targetTokens.union(itemTokens).size
+                        intersection.toDouble() / union.toDouble()
+                    }
+                } ?: 0.0
                 if (jaccard >= 0.65 && jaccard > bestScore) {
                     bestScore = jaccard
                     bestItem = item
@@ -559,6 +569,7 @@ class MinusPodAudioResolver internal constructor(
                 val transcripts = mutableListOf<TranscriptLink>()
                 val chapters = mutableListOf<ChaptersLink>()
                 var durationMs: Long? = null
+                var itunesTitle: String? = null
                 val children = item.childNodes
                 for (index in 0 until children.length) {
                     val child = children.item(index) as? Element ?: continue
@@ -583,6 +594,10 @@ class MinusPodAudioResolver internal constructor(
                         durationMs == null && isItunesDuration(child, namespace) -> {
                             durationMs = parseItunesDurationMs(child.textContent.orEmpty())
                         }
+
+                        itunesTitle == null && isItunesTitle(child, namespace) -> {
+                            itunesTitle = child.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                        }
                     }
                 }
                 result += MinusPodItem(
@@ -595,6 +610,8 @@ class MinusPodAudioResolver internal constructor(
                     transcripts = transcripts,
                     chapters = chapters,
                     durationMs = durationMs,
+                    itunesTitle = itunesTitle,
+                    normalizedItunesTitle = itunesTitle?.let(::normalizeTitle),
                 )
             }
             return result
@@ -651,6 +668,15 @@ class MinusPodAudioResolver internal constructor(
                 return true
             }
             return element.tagName.equals("itunes:duration", ignoreCase = true)
+        }
+
+        private fun isItunesTitle(element: Element, namespace: String?): Boolean {
+            if (element.localName.equals("title", ignoreCase = true) &&
+                (namespace == ITUNES_NAMESPACE_HTTP || namespace == ITUNES_NAMESPACE_HTTPS)
+            ) {
+                return true
+            }
+            return element.tagName.equals("itunes:title", ignoreCase = true)
         }
 
         internal fun parseItunesDurationMs(raw: String): Long? {
