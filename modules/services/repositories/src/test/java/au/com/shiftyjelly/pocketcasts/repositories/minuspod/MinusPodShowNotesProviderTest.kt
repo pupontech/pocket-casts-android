@@ -13,7 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
 
@@ -34,12 +34,53 @@ class MinusPodShowNotesProviderTest {
     )
 
     @Test
-    fun `existing non-blank upstream show notes skip fallback`() = runTest {
-        val state = provider.resolveWithFallback("episode", ShowNotesState.Loaded("<p>Pocket Casts</p>"))
+    fun `prefers MinusPod RSS show notes over Pocket Casts CDN when configured and matched`() = runTest {
+        whenever(episodeManager.findByUuid("episode")).thenReturn(episode)
+        whenever(resolver.resolveEpisodeShowNotes(episode)).thenReturn("<p>MinusPod cut-aligned + generated</p>")
 
-        assertEquals(ShowNotesState.Loaded("<p>Pocket Casts</p>"), state)
-        verifyBlocking(episodeManager, never()) { findByUuid(any()) }
-        verifyBlocking(resolver, never()) { resolveEpisodeShowNotes(any()) }
+        val state = provider.resolveWithFallback("episode", ShowNotesState.Loaded("<p>1-line publisher blurb</p>"))
+
+        assertEquals(ShowNotesState.Loaded("<p>MinusPod cut-aligned + generated</p>"), state)
+    }
+
+    @Test
+    fun `keeps upstream Pocket Casts show notes when MinusPod is unconfigured or unmatched`() = runTest {
+        whenever(episodeManager.findByUuid("episode")).thenReturn(episode)
+        whenever(resolver.resolveEpisodeShowNotes(episode)).thenReturn(null)
+
+        assertEquals(
+            ShowNotesState.Loaded("<p>Pocket Casts</p>"),
+            provider.resolveWithFallback("episode", ShowNotesState.Loaded("<p>Pocket Casts</p>")),
+        )
+
+        whenever(preferences.getMinusPodConfig()).thenReturn(
+            MinusPodConfig(enabled = false, baseUrl = "", feedKey = ""),
+        )
+        assertEquals(
+            ShowNotesState.Loaded("<p>Pocket Casts</p>"),
+            provider.resolveWithFallback("episode", ShowNotesState.Loaded("<p>Pocket Casts</p>")),
+        )
+        verifyBlocking(resolver, times(1)) { resolveEpisodeShowNotes(any()) }
+    }
+
+    @Test
+    fun `flow upgrades upstream Pocket Casts show notes with MinusPod RSS when different`() = runTest {
+        whenever(episodeManager.findByUuid("episode")).thenReturn(episode)
+        whenever(resolver.resolveEpisodeShowNotes(episode)).thenReturn("<p>MinusPod notes</p>")
+
+        val states = provider.observeWithFallback(
+            episodeUuid = "episode",
+            upstream = flowOf(ShowNotesState.Loading, ShowNotesState.Loaded("<p>Pocket Casts</p>")),
+        ).toList()
+
+        assertEquals(
+            listOf(
+                ShowNotesState.Loading,
+                ShowNotesState.Loaded("<p>Pocket Casts</p>"),
+                ShowNotesState.Loaded("<p>MinusPod notes</p>"),
+            ),
+            states,
+        )
     }
 
     @Test
